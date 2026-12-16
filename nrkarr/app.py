@@ -10,7 +10,7 @@ from .cache import TtlCache
 from .http import FetchError
 from .known_series import KnownSeries
 from .naming import to_ascii
-from .newznab import CAPS, feed
+from .newznab import CAPS, feed, published_at
 from .psapi import Psapi
 from .resolve import Resolver, Unresolved
 from .skyhook import Skyhook
@@ -104,9 +104,7 @@ def create_app(config):
             )
         ]
 
-        return sorted(
-            found, key=lambda release: release["published"], reverse=True
-        )[:RSS_LIMIT]
+        return sorted(found, key=published_at, reverse=True)[:RSS_LIMIT]
 
     @app.get("/api")
     def api():

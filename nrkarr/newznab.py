@@ -1,6 +1,6 @@
 """Newznab XML: the capabilities document and the search results."""
 
-from email.utils import format_datetime
+from email.utils import format_datetime, parsedate_to_datetime
 from xml.sax.saxutils import escape, quoteattr
 
 CATEGORY_TV = "5000"
@@ -81,3 +81,12 @@ def published(release_date):
         return ""
 
     return format_datetime(datetime.fromisoformat(release_date))
+
+
+def published_at(release):
+    """Seconds since the epoch, to sort on: the RFC 822 text itself
+    sorts by weekday name. Undated releases come out oldest."""
+    if not release["published"]:
+        return 0
+
+    return parsedate_to_datetime(release["published"]).timestamp()

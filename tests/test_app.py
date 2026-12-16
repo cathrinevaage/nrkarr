@@ -61,6 +61,29 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"<item>", response.data)
 
+    def test_rss_is_newest_first_by_date_not_by_weekday(self):
+        dates = {
+            1: "2023-12-20T06:00:00+01:00",   # a Wednesday
+            2: "2026-12-15T06:00:00+01:00",   # a Tuesday
+            3: "2026-12-18T06:00:00+01:00",   # a Friday
+            4: None,
+        }
+        episodes = [
+            {**EPISODE, "prfId": f"MDRE{number}", "sequenceNumber": number,
+             "releaseDateOnDemand": date}
+            for number, date in dates.items()
+        ]
+
+        with patch("nrkarr.app.Resolver.resolve", return_value=ResolvedSeries(1, "show", "Show")), \
+             patch("nrkarr.app.Psapi.seasons", return_value=[{"id": "1", "type": "season", "status": "playable"}]), \
+             patch("nrkarr.app.Psapi.episodes", return_value=episodes), \
+             patch("nrkarr.app.SpecBuilder.codec_label", return_value=None):
+            self.client.get("/api?t=tvsearch&tvdbid=1&apikey=k")
+            response = self.client.get("/api?t=tvsearch&apikey=k")
+
+        guids = [guid.text for guid in ElementTree.fromstring(response.data).iter("guid")]
+        self.assertEqual(guids, ["MDRE3", "MDRE2", "MDRE1", "MDRE4"])
+
     def test_a_text_query_without_tvdbid_returns_nothing_not_the_feed(self):
         with patch("nrkarr.app.Resolver.resolve", return_value=ResolvedSeries(1, "show", "Show")), \
              patch("nrkarr.app.Psapi.seasons", return_value=[{"id": "1", "type": "season", "status": "playable"}]), \
