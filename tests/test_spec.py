@@ -58,6 +58,15 @@ class SpecTest(unittest.TestCase):
 
         self.assertEqual([a["title"] for a in spec["audio"]], ["Norsk 5.1", "Norsk"])
 
+    def test_unplayable_described_version_means_no_described_track(self):
+        unplayable = {"playability": "nonPlayable", "playable": None}
+        subject = builder({"MDRE1": MANIFEST, "MDRE1SYNS": unplayable})
+
+        with patch("nrkarr.hls.fetch", return_value=MASTER):
+            spec = subject.build("MDRE1", "x")
+
+        self.assertEqual([a["title"] for a in spec["audio"]], ["Norsk 5.1", "Norsk"])
+
     def test_falls_back_to_psapi_subtitles_when_the_master_is_unreadable(self):
         subject = builder({"MDRE1": MANIFEST})
 

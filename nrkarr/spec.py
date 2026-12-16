@@ -65,6 +65,10 @@ class SpecBuilder:
         if manifest is None:
             return None, "", ""
 
+        # NRK answers for some programmes it cannot play, with playable null.
+        if manifest.get("playable") is None:
+            return manifest, "", ""
+
         try:
             master = hls.master_url(manifest["playable"]["assets"][0]["url"])
             return manifest, hls.fetch(master), master
