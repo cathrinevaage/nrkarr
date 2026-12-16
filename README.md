@@ -13,14 +13,22 @@ nrkarr knows nothing about downloading. ytdlparr knows nothing about NRK.
 Sonarr   tvsearch?tvdbid=457520&season=1&ep=1
 nrkarr   tvdbid  -> TMDB /find        -> original_name "LIS", original_language "no"
          "LIS"   -> psapi /search     -> serie/lis
+         tvdbid  -> Skyhook           -> Sonarr's title "Still Breathing"
          lis, 1  -> psapi /seasons/1  -> episodes with sequenceNumber, prfId
-         -> LIS.S01E01.Nattevakt.1080p.NRK.WEB-DL.AAC2.0.H.264-Nrkarr
+         -> Still.Breathing.S01E01.Nattevakt.1080p.NRK.WEB-DL.AAC2.0.H.264-Nrkarr
 Sonarr   grabs -> GET /nzb/<token> -> faux NZB with the job spec -> ytdlparr
 ```
 
 The TMDB hop exists because TVDB (and so Sonarr) holds the English
 title - tvdb 457520 is "Still Breathing" - while NRK only knows the
 series as "LIS". TMDB's `original_name` is the bridge.
+
+Releases go out under Sonarr's own title. Sonarr refuses to import a
+download whose name it cannot match to the series ("matched to series
+by ID"), so NRK's title will not do. The title comes from Skyhook, the
+public metadata service Sonarr itself uses; it needs no key. If Skyhook
+does not answer within 3 seconds, nrkarr uses the title remembered from
+an earlier search, and failing that NRK's.
 
 Only NRK series whose title matches `original_name` exactly (ignoring
 case) count. psapi's search is fuzzy, and a fuzzy hit for a series NRK
@@ -203,7 +211,7 @@ One `<item>` back means the whole chain - TMDB, NRK, release naming -
 works. The log says how each search resolved:
 
 ```
-INFO nrkarr.app: tvdbid 457520 -> lis (LIS)
+INFO nrkarr.app: tvdbid 457520 -> lis (Still Breathing)
 INFO nrkarr.app: tvdbid 81189: no NRK series titled exactly 'Breaking Bad'
 ```
 
@@ -247,7 +255,7 @@ Newznab's download URL is opaque to Sonarr, so what nrkarr serves at
 ```xml
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
   <head>
-    <meta type="name">LIS - S01E01 - Nattevakt</meta>
+    <meta type="name">Still Breathing - S01E01 - Nattevakt</meta>
     <meta type="ytdlpspec">{"url": "https://tv.nrk.no/se?v=MDRE23000124", ...}</meta>
   </head>
 </nzb>

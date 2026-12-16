@@ -42,6 +42,10 @@ class KnownSeries:
         self.entries[key] = entry
         self._write()
 
+    def title(self, tvdb_id):
+        """The title remembered for a tvdbid, or None."""
+        return self.entries.get(str(tvdb_id), {}).get("title")
+
     def forget(self, tvdb_id):
         if self.entries.pop(str(tvdb_id), None) is not None:
             self._write()

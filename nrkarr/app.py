@@ -13,6 +13,7 @@ from .naming import to_ascii
 from .newznab import CAPS, feed
 from .psapi import Psapi
 from .resolve import Resolver, Unresolved
+from .skyhook import Skyhook
 from .spec import SpecBuilder
 from .tmdb import Tmdb
 
@@ -29,8 +30,8 @@ def create_app(config):
     cache = TtlCache(config["cache"]["ttl"])
     psapi = Psapi(config["nrk"]["base_url"], config["nrk"]["timeout"])
     tmdb = Tmdb(config["tmdb"]["api_key"])
-    resolver = Resolver(tmdb, psapi, cache)
     known = KnownSeries(config["server"]["state"])
+    resolver = Resolver(tmdb, psapi, Skyhook(), known, cache)
     specs = SpecBuilder(psapi, config["spec"])
     labels = release_labels(config)
 

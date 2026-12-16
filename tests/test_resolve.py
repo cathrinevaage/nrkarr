@@ -1,6 +1,7 @@
 import unittest
 
 from nrkarr.cache import TtlCache
+from nrkarr.http import FetchError
 from nrkarr.resolve import Resolver, Unresolved
 
 
@@ -27,6 +28,25 @@ class FakePsapi:
         return [{"productionYear": self.years.get(slug)}]
 
 
+class FakeSkyhook:
+    def __init__(self, title):
+        self.value = title
+
+    def title(self, tvdb_id):
+        if self.value is None:
+            raise FetchError("timed out")
+
+        return self.value
+
+
+class FakeKnown:
+    def __init__(self, title=None):
+        self.value = title
+
+    def title(self, tvdb_id):
+        return self.value
+
+
 NORWEGIAN = {
     "original_name": "LIS",
     "original_language": "no",
@@ -34,8 +54,14 @@ NORWEGIAN = {
 }
 
 
-def resolver(tmdb, psapi):
-    return Resolver(tmdb, psapi, TtlCache(60))
+def resolver(tmdb, psapi, skyhook=None, known=None):
+    return Resolver(
+        tmdb,
+        psapi,
+        skyhook or FakeSkyhook("Still Breathing"),
+        known or FakeKnown(),
+        TtlCache(60),
+    )
 
 
 class ResolverTest(unittest.TestCase):
@@ -127,6 +153,37 @@ class ResolverTest(unittest.TestCase):
 
         with self.assertRaises(Unresolved):
             subject.resolve(457520)
+
+
+class ReleaseTitleTest(unittest.TestCase):
+    """Sonarr refuses to import a name it cannot match to the series."""
+
+    def resolved_title(self, skyhook, known=None):
+        return resolver(
+            FakeTmdb(NORWEGIAN),
+            FakePsapi([
+                {"title": "LIS", "url": "serie/lis", "hasRights": True},
+            ]),
+            skyhook,
+            known,
+        ).resolve(457520).title
+
+    def test_is_the_title_sonarr_knows(self):
+        self.assertEqual(
+            self.resolved_title(FakeSkyhook("Still Breathing")),
+            "Still Breathing",
+        )
+
+    def test_survives_a_skyhook_outage_once_remembered(self):
+        self.assertEqual(
+            self.resolved_title(
+                FakeSkyhook(None), FakeKnown("Still Breathing")
+            ),
+            "Still Breathing",
+        )
+
+    def test_is_the_original_when_nothing_else_is_known(self):
+        self.assertEqual(self.resolved_title(FakeSkyhook(None)), "LIS")
 
 
 if __name__ == "__main__":

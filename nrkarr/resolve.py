@@ -2,11 +2,18 @@
 
 Sonarr queries by tvdbid; NRK knows slugs. The join is derived, not
 hand-maintained: tvdbid -> original title -> psapi search -> slug.
+
+The original title only finds the series. Releases are named with the
+title Sonarr knows, or Sonarr cannot match them and refuses to import.
 """
 
+import logging
 from dataclasses import dataclass
 
+from .http import FetchError
 from .tmdb import original_title
+
+log = logging.getLogger(__name__)
 
 
 class Unresolved(Exception):
@@ -37,9 +44,11 @@ def has_rights(hit):
 
 
 class Resolver:
-    def __init__(self, tmdb, psapi, cache):
+    def __init__(self, tmdb, psapi, skyhook, known, cache):
         self.tmdb = tmdb
         self.psapi = psapi
+        self.skyhook = skyhook
+        self.known = known
         self.cache = cache
 
     def resolve(self, tvdb_id):
@@ -64,7 +73,22 @@ class Resolver:
 
         slug = self._most_confident(candidates, first_air_year(series))
 
-        return ResolvedSeries(tvdb_id=tvdb_id, slug=slug, title=title)
+        return ResolvedSeries(
+            tvdb_id=tvdb_id,
+            slug=slug,
+            title=self._release_title(tvdb_id, title),
+        )
+
+    def _release_title(self, tvdb_id, original):
+        """Sonarr's title. When Skyhook cannot say, the one remembered
+        from an earlier search, and failing that the original."""
+        try:
+            title = self.skyhook.title(tvdb_id)
+        except FetchError as error:
+            log.warning("tvdbid %s: no title from Skyhook: %s", tvdb_id, error)
+            title = None
+
+        return title or self.known.title(tvdb_id) or original
 
     def _most_confident(self, candidates, expected_year):
         """One exact title match is taken as read. Several are split
