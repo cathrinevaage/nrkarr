@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "fields.html" as fields %}
+{% block title %}Settings{% endblock %}
+{% block main %}
+<h1>Settings</h1>
+{{ fields.notes(problems, message) }}
+<form method="post">
+  <h2 class="group">TMDB</h2>
+  {{ fields.text("tmdb_key", "API key", typed_key, "One is saved. Leave empty to keep it." if has_key else "Needed to know what a title is called on NRK.", type="password") }}
+  <p><button name="action" value="test">Test key</button></p>
+
+  <h2 class="group">Checks</h2>
+  {% for field, label in intervals.items() %}
+  {{ fields.text(field, label, values.schedule[field], type="number", min=1) }}
+  {% endfor %}
+  {{ fields.text("timeout", "Seconds to wait for NRK", values.timeout, type="number", min=1) }}
+
+  <h2 class="group">What to download</h2>
+  <div class="field">
+    <label for="height">Highest resolution</label>
+    <select id="height" name="height">
+      <option value="">No limit</option>
+      {% for height in heights %}<option value="{{ height }}"{% if height == values.height %} selected{% endif %}>{{ height }}p</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">{{ fields.check("hdr", "HDR, where NRK has it", values.hdr) }}</div>
+  <fieldset>
+    <legend>Audio, besides stereo</legend>
+    {{ fields.check("surround", "5.1, where NRK has it", values.surround) }}
+    {{ fields.check("described", "Audio description, where NRK has it", values.described) }}
+  </fieldset>
+  <fieldset>
+    <legend>Subtitles</legend>
+    {% for kind, label in subtitles.items() %}{{ fields.check("subtitles", label, kind in values.subtitles, kind) }}{% endfor %}
+    <p class="hint">Many programmes only have the ones for the hard of hearing.</p>
+  </fieldset>
+  <button class="main" name="action" value="save">Save</button>
+</form>
+{% endblock %}

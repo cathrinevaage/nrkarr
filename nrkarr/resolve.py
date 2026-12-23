@@ -129,3 +129,27 @@ def _closest_year(prf_ids, programs, year):
     closest = [prf_id for prf_id in prf_ids if off[prf_id] == min(known)]
 
     return closest[0] if len(closest) == 1 else None
+
+
+def why_no_movie(programs, runtime, year):
+    """What the web UI says when pick_movie() finds none."""
+    if not programs:
+        return "NRK had a programme with this title, but it is not there now."
+
+    lengths = sorted({
+        round(_minutes(program)) for program in programs.values()
+        if _minutes(program)
+    })
+
+    if runtime and lengths:
+        listed = ", ".join(str(minutes) for minutes in lengths)
+
+        if not any(_fits(_minutes(program), runtime) for program in programs.values()):
+            return (
+                f"NRK has the title, but its length is {listed} min "
+                f"and the film's is {runtime} min."
+            )
+
+        return "NRK has several programmes that could be this film."
+
+    return f"NRK has the title, but nothing shows that it is the film from {year}."

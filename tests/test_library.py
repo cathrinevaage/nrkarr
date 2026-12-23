@@ -228,6 +228,15 @@ class MovieTest(LibraryTest):
 
         self.assertEqual(self.nrk.calls, [("index",)])
 
+    def test_checking_by_hand_finds_a_title_and_tells_nobody(self):
+        self.search_movie()
+        self.assertIn("Med Grimm og gru", self.queries.get(MOVIE)["reason"])
+        self.nrk.programmes["FBUA1"] = ("Med Grimm og Gru", program())
+        self.library.check_now(MOVIE)
+
+        self.assertEqual(self.feed(), ["FBUA1"])
+        self.assertEqual(self.notifier.sent, [])
+
     def test_a_search_is_kept_when_tmdb_is_down(self):
         self.nrk.programmes["FBUA1"] = ("Med Grimm og Gru", program())
         self.tmdb.failing = True
@@ -269,6 +278,9 @@ class MovieTest(LibraryTest):
 
         self.assertEqual(self.called("program"), [])
         self.assertEqual(self.feed(), [])
+        self.assertIn(
+            "6 min and the film's is 88 min", self.queries.get(MOVIE)["reason"]
+        )
 
     def test_an_announced_film_is_offered_when_it_is_out(self):
         coming = program(start="2026-12-24T06:00:00+01:00")

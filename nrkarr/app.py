@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from flask import Flask, Response, request
 
-from . import nzb, releases, web
+from . import nzb, pages, releases, web
 from .http import FetchError
 from .library import Library
 from .naming import to_ascii
@@ -42,7 +42,7 @@ def create_app(config, settings):
         config,
         notifier,
     )
-    web.register(app, settings, notifier)
+    web.register(app, settings, notifier, pages.MENU, pages.build(settings, library))
     # For __main__, which runs the background checks.
     app.extensions["library"] = library
 

@@ -30,6 +30,7 @@ spec:
     - { channels: 2, title: "Norsk",     language: nob }
   described_audio:
     { channels: 2, title: "Synstolking", language: nob, flags: [visual_impaired], optional: true }
+  subtitles: [plain, hearing_impaired, forced]   # the kinds to include
   forced_title_pattern: "kun ved annet språk"
   embed: [chapters, thumbnail, metadata]
   sidecar: []

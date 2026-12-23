@@ -37,6 +37,21 @@ class Tmdb:
 
         return results[0]["id"] if results else None
 
+    def problem(self):
+        """Why TMDB cannot be used with this key, or None."""
+        if not self.api_key:
+            return "There is no API key."
+
+        try:
+            self._get("/configuration", {})
+        except FetchError as error:
+            if error.status == 401:
+                return "TMDB rejects the key."
+
+            return str(error)
+
+        return None
+
     def _find(self, external_id, source):
         return self._get(f"/find/{external_id}", {"external_source": source})
 

@@ -134,7 +134,14 @@ bitrate NRK lists for the stream that gets downloaded.
 
 `http://<host>:9121` asks you to create an account on the first visit.
 Do that right after installing: until then, whoever gets there first can.
-So far it has the notification settings.
+It has:
+
+- **Titles**: everything Sonarr and Radarr have searched for, whether it is
+  waiting, found or grabbed, and why a waiting one is not found. Each can
+  be checked now, or removed.
+- **Settings**: the TMDB key, how often to check, and which resolution,
+  audio and subtitles to download.
+- **Notifications**.
 
 What you save there goes in `settings.json` beside the config file, takes
 effect at once, and wins over both the config file and the environment.

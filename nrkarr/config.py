@@ -35,6 +35,7 @@ DEFAULTS = {
             "channels": 2, "title": "Synstolking", "language": "nob",
             "flags": ["visual_impaired"], "optional": True,
         },
+        "subtitles": ["plain", "hearing_impaired", "forced"],
         "forced_title_pattern": "kun ved annet spr\u00e5k",
         "embed": ["chapters", "thumbnail", "metadata"],
         "sidecar": [],

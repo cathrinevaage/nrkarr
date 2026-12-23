@@ -38,7 +38,11 @@ class SpecBuilder:
                     self.config["audio"], groups
                 )
             ],
-            "subtitles": self.subtitles(prf_id, manifest, master_text, master),
+            "subtitles": [
+                entry
+                for entry in self.subtitles(manifest, master_text, master)
+                if _subtitle_kind(entry) in self.config["subtitles"]
+            ],
             "embed": list(self.config["embed"]),
             "sidecar": list(self.config["sidecar"]),
         }
@@ -140,7 +144,7 @@ class SpecBuilder:
 
         return tracks
 
-    def subtitles(self, prf_id, manifest, master_text, master):
+    def subtitles(self, manifest, master_text, master):
         """From the HLS master when it can be read; from psapi's own
         list otherwise, which lacks the plain track."""
         if manifest is None:
@@ -201,6 +205,13 @@ class SpecBuilder:
             return None
 
         return {**tracks[0][0], "url": WATCH_URL.format(prf_id=described_id)}
+
+
+def _subtitle_kind(entry):
+    return next(
+        (kind for kind in ("forced", "hearing_impaired") if kind in entry["flags"]),
+        "plain",
+    )
 
 
 def _has_only_full_subtitles(manifest):

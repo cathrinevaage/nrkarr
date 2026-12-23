@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Titles{% endblock %}
+{% block width %}wide{% endblock %}
+{% block main %}
+<h1>Titles</h1>
+{% for kind, message in get_flashed_messages(with_categories=true) %}<p class="note {{ kind }}" role="status">{{ message }}</p>{% endfor %}
+<p class="hint">Everything Sonarr and Radarr have searched for here. A removed title comes back if they search for it again.</p>
+{% for state, label in (("waiting", "Waiting for NRK"), ("found", "Found on NRK"), ("grabbed", "Grabbed")) %}
+<section>
+  <h2 class="group">{{ label }} ({{ groups[state]|length }})</h2>
+  {% if state == "waiting" and failure %}<p class="note bad">The last look at NRK's list failed: {{ failure }}</p>{% endif %}
+  {% for row in groups[state] %}
+  <article class="panel">
+    <div class="row">
+      <h3>{% if row.nrk_url %}<a href="{{ row.nrk_url }}" rel="noreferrer">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}{% if row.year %} ({{ row.year }}){% endif %}</h3>
+      <span class="hint">{{ row.kind }}</span>
+      <div class="end row">
+        {% if state != "grabbed" %}
+        <form method="post" action="{{ url_for('web.check', key=row.key) }}"><button aria-label="Check {{ row.title }} now">Check now</button></form>
+        {% endif %}
+        <form method="post" action="{{ url_for('web.remove', key=row.key) }}"><button class="bad" aria-label="Remove {{ row.title }}">Remove</button></form>
+      </div>
+    </div>
+    <p>{{ row.detail }}</p>
+    {% if row.failure %}<p class="bad">The last check failed: {{ row.failure }}</p>{% endif %}
+    <p class="hint">
+      {%- if row.grabbed %}Grabbed {{ row.grabbed|when }}{% endif -%}
+      {%- if row.leaves %} · leaves the list {{ row.leaves|when }}{% endif -%}
+      {%- if row.checked %}Last checked {{ row.checked|when }}{% endif -%}
+      {%- if row.next %}{{ " · next" if row.checked else "Next" }} check {{ row.next|when }}{% endif -%}
+    </p>
+  </article>
+  {% else %}
+  <p class="hint">None.</p>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

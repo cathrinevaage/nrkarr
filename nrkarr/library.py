@@ -61,14 +61,69 @@ class Library:
         self.labels = labels
         self.notifier = notifier
         self.clock = clock
-        self.reuse = timedelta(seconds=config["cache"]["ttl"])
-        self.index_every = timedelta(minutes=config["schedule"]["index_minutes"])
-        self.series_every = timedelta(hours=config["schedule"]["series_hours"])
-        self.titles_every = timedelta(days=config["schedule"]["titles_days"])
-        self.grabbed_for = timedelta(days=config["schedule"]["grabbed_days"])
+        self.config = config
         self.index_due = None
+        self.index_checked_at = None
+        self.index_failure = None
         # prfId -> when to try again to read streams that failed.
         self.stream_retries = {}
+
+    # Read each time, as they can be changed in the web UI.
+
+    @property
+    def reuse(self):
+        return timedelta(seconds=self.config["cache"]["ttl"])
+
+    @property
+    def index_every(self):
+        return timedelta(minutes=self.config["schedule"]["index_minutes"])
+
+    @property
+    def series_every(self):
+        return timedelta(hours=self.config["schedule"]["series_hours"])
+
+    @property
+    def titles_every(self):
+        return timedelta(days=self.config["schedule"]["titles_days"])
+
+    @property
+    def grabbed_for(self):
+        return timedelta(days=self.config["schedule"]["grabbed_days"])
+
+    # The web UI
+
+    def check_now(self, key):
+        """Look at NRK for one title, whatever is due. Raises FetchError."""
+        if status(self.queries.get(key)) == "waiting":
+            self._refresh_titles(key)
+            self._search_nrk(key)
+        else:
+            self._check_found(key)
+
+    def forget_streams(self):
+        """Read them all again: other settings pick other streams."""
+        self.stream_retries = {}
+
+        with self.queries.lock:
+            for key, query in self.queries.all():
+                field = "program" if query["kind"] == "movie" else "episodes"
+                items = [{**item, "streams": None} for item in _items(query)]
+
+                if items:
+                    self.queries.update(
+                        key, **{field: items[0] if field == "program" else items}
+                    )
+
+    def _explain(self, key, reason):
+        """Why a title is still waiting, for the web UI."""
+        self._note(key, "reason", reason)
+
+    def _note(self, key, field, text):
+        """Writes the file only when there is something new to say."""
+        query = self.queries.get(key)
+
+        if query and query.get(field) != text:
+            self.queries.update(key, **{field: text})
 
     # Searches
 
@@ -302,10 +357,7 @@ class Library:
             if field == "check_due" and status(query) != "found":
                 continue
 
-            try:
-                check(key)
-            except FetchError as error:
-                log.warning("%s: %s", key, error)
+            self._guarded(key, check)
 
     def _is_due(self, query, field):
         """A time never set is due."""
@@ -356,6 +408,7 @@ class Library:
 
         if details is None:
             log.info("%s: unknown to TMDB", key)
+            self._explain(key, "TMDB does not know it.")
             return
 
         fields = {
@@ -427,7 +480,11 @@ class Library:
             index = self.psapi.index()
         except FetchError as error:
             log.warning("index check failed, trying again later: %s", error)
+            self.index_failure = str(error)
             return
+
+        self.index_checked_at = now
+        self.index_failure = None
 
         by_title = {}
 
@@ -459,6 +516,8 @@ class Library:
             self._guarded(
                 key, lambda key: self._search_nrk(key, in_search=False)
             )
+        elif not query.get("rejected"):
+            self._explain(key, _no_such_title(query["titles"]))
 
     def _needs_search(self, query):
         """NRK's index leaves out titles starting with letters like Á
@@ -478,6 +537,9 @@ class Library:
             check(key)
         except FetchError as error:
             log.warning("%s: %s", key, error)
+            self._note(key, "failure", str(error))
+        else:
+            self._note(key, "failure", None)
 
     def _match(self, key, nrk_ids, reject=False, in_search=False):
         """Settle on one of the NRK titles, if one is right. With
@@ -487,6 +549,10 @@ class Library:
 
         if not nrk_ids:
             log.info("%s: nothing on NRK titled exactly %s", key, query.get("titles"))
+
+            if query.get("titles"):
+                self._explain(key, _no_such_title(query["titles"]))
+
             return
 
         picked = (
@@ -495,7 +561,7 @@ class Library:
         )
 
         if picked:
-            self.queries.update(key, found_in_search=in_search)
+            self.queries.update(key, found_in_search=in_search, reason=None)
             log.info("%s -> %s (%s)", key, picked, query.get("title"))
 
             # In a search, the app that asked has the answer already.
@@ -523,6 +589,7 @@ class Library:
     def _match_movie(self, key, query, prf_ids):
         # Radarr cannot match a release name without a year.
         if query.get("year") is None:
+            self._explain(key, "TMDB has no release year for it.")
             return None
 
         now = self.clock()
@@ -544,6 +611,10 @@ class Library:
         if picked:
             self.queries.update(key, nrk_id=picked, found_at=self.clock().isoformat())
             self._store_program(key, picked, current[picked])
+        else:
+            self._explain(key, resolve.why_no_movie(
+                current, query.get("runtime"), query["year"]
+            ))
 
         return picked
 
@@ -552,6 +623,7 @@ class Library:
         current = [slug for slug in slugs if self._seasons(slug)]
 
         if not current:
+            self._explain(key, "NRK had it, but it has no episodes there now.")
             return None
 
         picked = resolve.pick_series(
@@ -561,6 +633,11 @@ class Library:
         if picked:
             self.queries.update(key, nrk_id=picked, found_at=self.clock().isoformat())
             self._check_series(key)
+        else:
+            self._explain(key, (
+                f"NRK has {len(current)} series with this title, and not exactly "
+                f"one of them is from {query.get('year') or 'a known year'}."
+            ))
 
         return picked
 
@@ -594,6 +671,7 @@ class Library:
         self.queries.update(
             key, nrk_id=None, found_at=None, program=None, episodes=[],
             check_due=None, checked_at=None, found_in_search=None,
+            reason="It has left NRK.",
         )
 
     def _check_movie(self, key):
@@ -622,6 +700,7 @@ class Library:
                 **kept, "prfId": prf_id, "streams": streams,
                 "available": available,
             },
+            checked_at=now.isoformat(),
             check_due=(
                 start + MARGIN if coming else now + self.series_every
             ).astimezone(timezone.utc).isoformat(),
@@ -693,6 +772,12 @@ class Library:
 
     def _from_now(self, wait):
         return (self.clock() + wait).isoformat()
+
+
+def _no_such_title(titles):
+    return "Nothing on NRK is titled " + " or ".join(
+        f"“{title}”" for title in titles
+    ) + "."
 
 
 def _items(query):
