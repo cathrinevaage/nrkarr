@@ -305,9 +305,11 @@ from what NRK actually publishes for that programme:
   `bestaudio[format_id^=<group>]`. Defaults: 5.1 as default track
   (optional - dropped when the programme has none), stereo required.
   NRK's 6-channel group is AC-3, hence `DD5.1` in the release name.
-  Language and title are NRK's. Where NRK gives no language, the audio
-  is tagged Norwegian if TMDB says the original is, and otherwise left
-  undetermined.
+  The audio is tagged Norwegian when TMDB says the original is. For a
+  foreign original NRK's own tag is used, except that "Norwegian" only
+  counts when the subtitles are all of type `ttv` (Norwegian speech, so
+  a dub): NRK also puts it on foreign speech with translated subtitles.
+  Those are left undetermined.
 - **Synstolking** - NRK publishes audio description as a sibling
   programme, `<id>SYNS`, with the same cut. When it is playable its
   stereo track is added, titled per `spec.described_audio` and flagged

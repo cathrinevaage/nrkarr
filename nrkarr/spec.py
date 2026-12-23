@@ -21,9 +21,11 @@ class SpecBuilder:
         self.config = config          # the "spec" section
 
     def build(self, prf_id, name, original_language=None):
-        """original_language is TMDB's, for audio NRK gives none."""
+        """original_language is TMDB's; NRK's own tag is not enough."""
         manifest, master_text, master = self.master(prf_id)
         groups = hls.audio_groups(master_text) if master_text else []
+        is_norwegian = original_language in NORWEGIAN_LANGUAGES
+        is_dubbed = _has_only_full_subtitles(manifest)
 
         spec = {
             "url": WATCH_URL.format(prf_id=prf_id),
@@ -31,8 +33,9 @@ class SpecBuilder:
             "container": self.config["container"],
             "video": self.video(master_text),
             "audio": [
-                entry for entry, _ in self.audio_tracks(
-                    self.config["audio"], groups, original_language
+                {**entry, **_language(entry, group, is_norwegian, is_dubbed)}
+                for entry, group in self.audio_tracks(
+                    self.config["audio"], groups
                 )
             ],
             "subtitles": self.subtitles(prf_id, manifest, master_text, master),
@@ -40,7 +43,7 @@ class SpecBuilder:
             "sidecar": list(self.config["sidecar"]),
         }
 
-        described = self.described_audio(prf_id, original_language)
+        described = self.described_audio(prf_id)
 
         if described:
             spec["audio"].append(described)
@@ -58,15 +61,16 @@ class SpecBuilder:
             return None
 
         tracks = self.audio_tracks(
-            self.config["audio"], hls.audio_groups(master_text), None
+            self.config["audio"], hls.audio_groups(master_text)
         )
+        group = tracks[0][1] if tracks else None
 
         return {
             "video_codec": hls.codec_label(picked["codec"]),
             "height": picked["height"],
             "range": picked["range"],
             "bitrate": picked["bitrate"],
-            "channels": tracks[0][1] if tracks else None,
+            "channels": group["channels"] if group else None,
         }
 
     def picked_video(self, master_text):
@@ -112,8 +116,8 @@ class SpecBuilder:
             log.warning("%s: HLS master unreadable (%s)", prf_id, error)
             return manifest, "", ""
 
-    def audio_tracks(self, templates, groups, original_language):
-        """(spec entry, channels) per track. Config names channel
+    def audio_tracks(self, templates, groups):
+        """(spec entry, group) per track. Config names channel
         counts; the master says which group has them. A template with
         no matching group is dropped when optional. When required, and
         nothing else was found, it takes the best audio there is."""
@@ -128,31 +132,13 @@ class SpecBuilder:
 
                 group = hls.best_group(groups)
 
-            tracks.append((
-                self.audio_entry(template, group, original_language),
-                group["channels"] if group else None,
-            ))
+            entry = {
+                key: value for key, value in template.items() if key != "channels"
+            }
+            entry["format"] = hls.audio_selector(group) if group else "bestaudio"
+            tracks.append((entry, group))
 
         return tracks
-
-    def audio_entry(self, template, group, original_language):
-        """The language is NRK's. Where NRK says it is undetermined, a
-        Norwegian original is taken to be in Norwegian; anything else
-        may be dubbed or not, and stays undetermined."""
-        entry = {key: value for key, value in template.items() if key != "channels"}
-        language = group["language"] if group else "und"
-
-        if language == "und" and original_language in NORWEGIAN_LANGUAGES:
-            language = "nob"
-
-        entry["format"] = hls.audio_selector(group) if group else "bestaudio"
-
-        if language != template.get("language"):
-            entry["title"] = _track_title(language, group)
-
-        entry["language"] = language
-
-        return entry
 
     def subtitles(self, prf_id, manifest, master_text, master):
         """From the HLS master when it can be read; from psapi's own
@@ -192,9 +178,11 @@ class SpecBuilder:
 
         return entries
 
-    def described_audio(self, prf_id, original_language):
+    def described_audio(self, prf_id):
         """NRK publishes synstolking as a sibling programme, <id>SYNS,
-        with the same cut; its audio joins the main file as a track."""
+        with the same cut; its audio joins the main file as a track.
+        The describer speaks Norwegian whatever the programme does, so
+        the configured language stands."""
         template = self.config.get("described_audio")
 
         if not template:
@@ -207,16 +195,42 @@ class SpecBuilder:
             return None
 
         groups = hls.audio_groups(master_text) if master_text else []
-        tracks = self.audio_tracks([template], groups, original_language)
+        tracks = self.audio_tracks([template], groups)
 
         if not tracks:
             return None
 
-        return {
-            **tracks[0][0],
-            "title": template.get("title", ""),
-            "url": WATCH_URL.format(prf_id=described_id),
-        }
+        return {**tracks[0][0], "url": WATCH_URL.format(prf_id=described_id)}
+
+
+def _has_only_full_subtitles(manifest):
+    """NRK's ttv subtitles cover speech in Norwegian, and nor ones
+    translate foreign speech."""
+    playable = (manifest or {}).get("playable") or {}
+    kinds = {
+        subtitle.get("type") for subtitle in playable.get("subtitles") or []
+    }
+
+    return kinds == {"ttv"}
+
+
+def _language(entry, group, is_norwegian, is_dubbed):
+    """Language and title for a track. NRK tags some foreign speech as
+    Norwegian, so its word for that only counts when the original is
+    Norwegian or the subtitles say it is dubbed."""
+    listed = group["language"] if group else "und"
+
+    if is_norwegian or (listed == "nob" and is_dubbed):
+        language = "nob"
+    elif listed == "nob":
+        language = "und"
+    else:
+        language = listed
+
+    if language == entry.get("language"):
+        return {}
+
+    return {"language": language, "title": _track_title(language, group)}
 
 
 def _track_title(language, group):

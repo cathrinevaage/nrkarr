@@ -19,6 +19,11 @@ MANIFEST = {
 }
 
 
+TAGGED_NORWEGIAN = MASTER.replace(
+    'LANGUAGE="und",NAME="Undetermined"', 'LANGUAGE="no",NAME="Norsk"'
+)
+
+
 class FakePsapi:
     def __init__(self, manifests):
         self.manifests = manifests
@@ -102,9 +107,9 @@ class SpecTest(unittest.TestCase):
         with patch("nrkarr.hls.fetch", return_value=stereo):
             self.assertEqual(subject.streams("MDRE1")["channels"], 2)
 
-    def audio(self, master, original_language=None):
+    def audio(self, master, original_language=None, manifest=MANIFEST):
         with patch("nrkarr.hls.fetch", return_value=master):
-            spec = builder({"MDRE1": MANIFEST}).build("MDRE1", "x", original_language)
+            spec = builder({"MDRE1": manifest}).build("MDRE1", "x", original_language)
 
         return [(track["title"], track["language"]) for track in spec["audio"]]
 
@@ -113,9 +118,23 @@ class SpecTest(unittest.TestCase):
 
         self.assertEqual(self.audio(english), [("English 5.1", "eng"), ("English", "eng")])
 
-    def test_undetermined_audio_is_norwegian_only_for_a_norwegian_original(self):
+    def test_audio_of_a_norwegian_original_is_norwegian(self):
         self.assertEqual(self.audio(MASTER, "no"), [("Norsk 5.1", "nob"), ("Norsk", "nob")])
+
+    def test_undetermined_audio_of_a_foreign_original_stays_so(self):
         self.assertEqual(self.audio(MASTER, "ru"), [("5.1", "und"), ("", "und")])
+
+    def test_foreign_speech_nrk_calls_norwegian_is_undetermined(self):
+        self.assertEqual(self.audio(TAGGED_NORWEGIAN, "ru"), [("5.1", "und"), ("", "und")])
+
+    def test_a_foreign_original_with_only_full_subtitles_is_dubbed(self):
+        dubbed = deepcopy(MANIFEST)
+        del dubbed["playable"]["subtitles"][0]
+
+        self.assertEqual(
+            self.audio(TAGGED_NORWEGIAN, "en", dubbed),
+            [("Norsk 5.1", "nob"), ("Norsk", "nob")],
+        )
 
     def test_mono_audio_is_taken_when_there_is_no_stereo(self):
         mono = MASTER.replace('CHANNELS="2"', 'CHANNELS="1"').replace('CHANNELS="6"', 'CHANNELS="1"')
