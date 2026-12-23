@@ -6,16 +6,18 @@ TMDB carries them all.
 """
 
 from .http import FetchError, get_json
+from .notify import unwatched
 
 BASE_URL = "https://api.themoviedb.org/3"
 NORWEGIAN_LANGUAGES = ("no", "nb", "nn")
 
 
 class Tmdb:
-    def __init__(self, api_key, base_url=BASE_URL, timeout=20):
+    def __init__(self, api_key, base_url=BASE_URL, timeout=20, watch=unwatched):
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.watch = watch
 
     def series(self, tvdb_id):
         """The series with every title it goes by, or None when TMDB
@@ -50,12 +52,12 @@ class Tmdb:
             raise
 
     def _get(self, path, params):
-        return get_json(
+        return self.watch("TMDB", lambda: get_json(
             f"{self.base_url}{path}",
             params={**params, **self._key_param()},
             headers=self._key_header(),
             timeout=self.timeout,
-        )
+        ))
 
     def _is_v3_key(self):
         """TMDB issues two kinds of credential: a 32-hex v3 key sent as

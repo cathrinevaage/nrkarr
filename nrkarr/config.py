@@ -58,6 +58,10 @@ DEFAULTS = {
         "titles_days": 7,
         "grabbed_days": 30,
     },
+    "notifications": {
+        "connections": [],     # from the web UI
+        "outage_hours": 3,
+    },
 }
 
 

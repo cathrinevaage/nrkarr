@@ -138,6 +138,14 @@ STREAMS = {
 }
 
 
+class Notifier:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, event, title, body, kind="info"):
+        self.sent.append(title)
+
+
 class Specs:
     def __init__(self):
         self.found = STREAMS
@@ -156,6 +164,7 @@ class LibraryTest(unittest.TestCase):
         self.now = START
         self.nrk, self.tmdb = Nrk(), Tmdb()
         self.skyhook, self.specs = Skyhook(), Specs()
+        self.notifier = Notifier()
         self.start()
 
     def start(self):
@@ -163,7 +172,7 @@ class LibraryTest(unittest.TestCase):
         self.queries = Queries(self.path)
         self.library = Library(
             self.tmdb, self.nrk, self.skyhook, self.queries, self.specs,
-            DEFAULTS["release"], DEFAULTS,
+            DEFAULTS["release"], DEFAULTS, self.notifier,
             clock=lambda: self.now,
         )
 
@@ -195,6 +204,7 @@ class MovieTest(LibraryTest):
 
         self.assertEqual(found["title"], "Mama.1977.1080p.NRK.WEB-DL.DD5.1.H.264-Nrkarr")
         self.assertEqual((found["tmdb_id"], found["imdb"]), (38323, "0076340"))
+        self.assertEqual(self.notifier.sent, [])
         self.assertEqual(self.feed("movie"), ["FBUA1"])
         self.assertEqual(self.feed("series"), [])
 
@@ -206,6 +216,7 @@ class MovieTest(LibraryTest):
         self.later(hours=1)
 
         self.assertEqual(self.feed(), ["FBUA1"])
+        self.assertEqual(self.notifier.sent, ["Mama (1977) is on NRK"])
 
     def test_waiting_films_share_one_request(self):
         self.tmdb.movies = {number: MAMA for number in range(50)}
@@ -266,11 +277,14 @@ class MovieTest(LibraryTest):
         self.assertEqual(self.search_movie(), [])
         self.later(hours=1)
         self.assertEqual(self.called("program"), [])
+        self.assertEqual(self.notifier.sent, [])
 
         self.now = datetime(2026, 12, 24, 5, 1, tzinfo=timezone.utc)
         self.library.tick()
+        self.later(days=1)
 
         self.assertEqual(self.feed(), ["FBUA1"])
+        self.assertEqual(self.notifier.sent, ["Mama (1977) is on NRK"])
 
     def test_a_film_that_leaves_nrk_waits_for_its_return(self):
         self.nrk.programmes["FBUA1"] = ("Med Grimm og Gru", program())

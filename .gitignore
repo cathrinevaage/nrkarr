@@ -5,5 +5,6 @@ __pycache__/
 
 # The real config carries the TMDB key; only the example ships.
 config.yml
+settings.json
 known-series.json*
 .DS_Store

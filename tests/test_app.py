@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 
 from nrkarr.app import _feeds, _imdb_id, create_app
 from nrkarr.config import DEFAULTS, merge
+from nrkarr.settings import Settings
 
 EPISODE = {
     "prfId": "MDRE1", "titles": {"title": "1. Pilot"}, "sequenceNumber": 1,
@@ -30,7 +31,9 @@ class RouteTest(unittest.TestCase):
         config = merge(DEFAULTS, {
             "server": {"api_key": "k", "state": str(Path(directory.name) / "state.json")},
         })
-        self.app = create_app(config)
+        self.app = create_app(
+            config, Settings(Path(directory.name) / "settings.json", config)
+        )
         self.client = self.app.test_client()
 
         for target, value in {

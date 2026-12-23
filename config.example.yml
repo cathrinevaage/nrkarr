@@ -54,3 +54,7 @@ schedule:
   series_hours: 24        # check a found series; announced episodes when due
   titles_days: 7          # read titles again from TMDB and Skyhook
   grabbed_days: 30        # how long a grabbed film stays in the feed
+
+# Where to send them is set in the web UI.
+notifications:
+  outage_hours: 3         # how long NRK or TMDB may fail before you hear of it

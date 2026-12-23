@@ -14,7 +14,7 @@ import logging
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
-from . import releases, resolve
+from . import notify, releases, resolve
 from .http import FetchError
 from .newznab import published_at
 from .psapi import (
@@ -50,7 +50,8 @@ def utc_now():
 
 class Library:
     def __init__(
-        self, tmdb, psapi, skyhook, queries, specs, labels, config, clock=utc_now
+        self, tmdb, psapi, skyhook, queries, specs, labels, config, notifier,
+        clock=utc_now,
     ):
         self.tmdb = tmdb
         self.psapi = psapi
@@ -58,6 +59,7 @@ class Library:
         self.queries = queries
         self.specs = specs
         self.labels = labels
+        self.notifier = notifier
         self.clock = clock
         self.reuse = timedelta(seconds=config["cache"]["ttl"])
         self.index_every = timedelta(minutes=config["schedule"]["index_minutes"])
@@ -495,6 +497,10 @@ class Library:
         if picked:
             self.queries.update(key, found_in_search=in_search)
             log.info("%s -> %s (%s)", key, picked, query.get("title"))
+
+            # In a search, the app that asked has the answer already.
+            if not in_search:
+                self._announce(key)
         else:
             log.info("%s: none of %s is it", key, ", ".join(nrk_ids))
 
@@ -502,6 +508,17 @@ class Library:
                 self.queries.update(
                     key, rejected=[*query.get("rejected", []), *nrk_ids]
                 )
+
+    def _announce(self, key):
+        query = self.queries.get(key)
+        is_out = any(item["available"] for item in _items(query))
+        kind = "program" if query["kind"] == "movie" else "serie"
+        year = f" ({query['year']})" if query.get("year") else ""
+        self.notifier.send(
+            notify.TITLE_FOUND,
+            f"{query.get('title')}{year} is {'on' if is_out else 'announced on'} NRK",
+            f"https://tv.nrk.no/{kind}/{query['nrk_id']}",
+        )
 
     def _match_movie(self, key, query, prf_ids):
         # Radarr cannot match a release name without a year.
@@ -598,16 +615,20 @@ class Library:
         now = self.clock()
         start = rights_start(program)
         coming = start is not None and start > now
+        available = is_on_demand(program, now)
         self.queries.update(
             key,
             program={
                 **kept, "prfId": prf_id, "streams": streams,
-                "available": is_on_demand(program, now),
+                "available": available,
             },
             check_due=(
                 start + MARGIN if coming else now + self.series_every
             ).astimezone(timezone.utc).isoformat(),
         )
+
+        if available and old.get("prfId") == prf_id and not old["available"]:
+            self._announce(key)
 
     def _check_series_if_old(self, key):
         """Sonarr can ask for every episode of a season in a row."""

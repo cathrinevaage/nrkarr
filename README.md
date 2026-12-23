@@ -125,9 +125,21 @@ key or the v4 read access token). Everything else has defaults.
 | `release.*` | release-name parts. Resolution, codecs, HDR and size come from the streams NRK has; `resolution`, `video_codec`, `audio_codec` and `bitrate_mbps` are used when NRK's stream list cannot be read. `mono_audio_codec` and `surround_audio_codec` name one- and six-channel audio |
 | `cache.ttl` | seconds before a new search checks the same series at NRK again |
 | `schedule.*` | how often to check - see [RSS](#rss): `index_minutes` (60), `series_hours` (24), `titles_days` (7); and `grabbed_days` (30), how long a grabbed film stays listed |
+| `notifications.*` | set in the [web UI](#web-ui): any number of connections, each to one tag on an Apprise server, with its own events: a waiting title turns up (or an announced film is out), NRK or TMDB has not answered for `outage_hours` (and when it does again), and TMDB rejects the key |
 
 Sonarr acts on the advertised size. It is the length times the average
 bitrate NRK lists for the stream that gets downloaded.
+
+### Web UI
+
+`http://<host>:9121` asks you to create a login on the first visit.
+Do that right after installing: until then, whoever gets there first can.
+So far it has the notification settings.
+
+What you save there goes in `settings.json` beside the config file, takes
+effect at once, and wins over both the config file and the environment.
+To choose a new login, set `login` to `null` in that file and restart.
+Sonarr, Radarr and Prowlarr use the API key and not this login.
 
 ### Environment overrides
 

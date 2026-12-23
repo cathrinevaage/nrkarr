@@ -6,11 +6,12 @@ from urllib.parse import quote
 
 from flask import Flask, Response, request
 
-from . import nzb, releases
+from . import nzb, releases, web
 from .http import FetchError
 from .library import Library
 from .naming import to_ascii
 from .newznab import CAPS, feed
+from .notify import Notifier, Watch
 from .psapi import Psapi
 from .queries import Queries, status
 from .skyhook import Skyhook
@@ -23,21 +24,25 @@ XML = "application/xml; charset=utf-8"
 NZB = "application/x-nzb; charset=utf-8"
 
 
-def create_app(config):
+def create_app(config, settings):
     app = Flask(__name__)
 
-    psapi = Psapi(config["nrk"]["base_url"], config["nrk"]["timeout"])
+    notifier = Notifier(config["notifications"])
+    watch = Watch(notifier, config["notifications"])
+    psapi = Psapi(config["nrk"]["base_url"], config["nrk"]["timeout"], watch)
     queries = Queries(config["server"]["state"])
     specs = SpecBuilder(psapi, config["spec"])
     library = Library(
-        Tmdb(config["tmdb"]["api_key"]),
+        Tmdb(config["tmdb"]["api_key"], watch=watch),
         psapi,
         Skyhook(),
         queries,
         specs,
         config["release"],
         config,
+        notifier,
     )
+    web.register(app, settings, notifier)
     # For __main__, which runs the background checks.
     app.extensions["library"] = library
 

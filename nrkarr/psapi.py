@@ -3,22 +3,24 @@
 from datetime import datetime
 
 from .http import FetchError, get_json
+from .notify import unwatched
 
 # psapi ignores the category here: any gives everything on NRK TV.
 INDEX_PATH = "/medium/tv/categories/film/indexelements"
 
 
 class Psapi:
-    def __init__(self, base_url, timeout=20):
+    def __init__(self, base_url, timeout=20, watch=unwatched):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.watch = watch
 
     def _get(self, path, params=None):
-        return get_json(
+        return self.watch("NRK", lambda: get_json(
             f"{self.base_url}{path}",
             params=params,
             timeout=self.timeout,
-        )
+        ))
 
     def index(self):
         """Every series and standalone programme on NRK TV now, as
