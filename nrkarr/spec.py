@@ -41,16 +41,40 @@ class SpecBuilder:
 
         return spec
 
-    def codec_label(self, prf_id):
-        """What the release name should say the video codec is, from
-        the programme's master and the configured height cap; None
-        when the master cannot be read."""
+    def streams(self, prf_id):
+        """What the release name says about the programme: the video
+        codec, within the configured height cap, and the channels of
+        the first audio track build() will ask for. None when the
+        master cannot be read."""
         _, master_text, _ = self.master(prf_id)
 
         if not master_text:
             return None
 
-        return hls.codec_label(hls.video_variants(master_text), self.max_height())
+        codec = hls.codec_label(hls.video_variants(master_text), self.max_height())
+
+        if codec is None:
+            return None
+
+        return {
+            "video_codec": codec,
+            "channels": self.first_channels(hls.audio_groups(master_text)),
+        }
+
+    def first_channels(self, groups):
+        """Skips what audio_entries() skips."""
+        available = {group["channels"] for group in groups}
+
+        for template in self.config["audio"]:
+            channels = template.get("channels")
+
+            if channels in available:
+                return channels
+
+            if channels is None or not template.get("optional"):
+                return None
+
+        return None
 
     def max_height(self):
         found = re.search(r"height<=(\d+)", self.config["video"].get("format", ""))

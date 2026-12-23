@@ -89,3 +89,15 @@ class SpecTest(unittest.TestCase):
 
         self.assertEqual(spec["subtitles"], [])
         self.assertEqual([a["format"] for a in spec["audio"]], ["bestaudio"])
+
+    def test_the_name_gets_the_channels_of_the_first_track_asked_for(self):
+        subject = builder({"MDRE1": MANIFEST})
+        stereo = "\n".join(
+            line for line in MASTER.splitlines() if 'CHANNELS="6"' not in line
+        )
+
+        with patch("nrkarr.hls.fetch", return_value=MASTER):
+            self.assertEqual(subject.streams("MDRE1")["channels"], 6)
+
+        with patch("nrkarr.hls.fetch", return_value=stereo):
+            self.assertEqual(subject.streams("MDRE1")["channels"], 2)

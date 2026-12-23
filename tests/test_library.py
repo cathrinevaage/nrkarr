@@ -134,12 +134,12 @@ class Skyhook:
 
 class Specs:
     def __init__(self):
-        self.codec = "H.264"
+        self.found = {"video_codec": "H.264", "channels": 6}
         self.read = []
 
-    def codec_label(self, prf_id):
+    def streams(self, prf_id):
         self.read.append(prf_id)
-        return self.codec
+        return self.found
 
 
 class LibraryTest(unittest.TestCase):
@@ -157,7 +157,7 @@ class LibraryTest(unittest.TestCase):
         self.queries = Queries(self.path)
         self.library = Library(
             self.tmdb, self.nrk, self.skyhook, self.queries, self.specs,
-            {**DEFAULTS["release"], "audio_codec": "DD5.1"}, DEFAULTS,
+            DEFAULTS["release"], DEFAULTS,
             clock=lambda: self.now,
         )
 
@@ -421,23 +421,23 @@ class SeriesTest(LibraryTest):
         self.assertEqual(self.feed(), ["MDRE3", "MDRE2", "MDRE1"])
 
 
-class CodecTest(LibraryTest):
+class StreamsTest(LibraryTest):
     def setUp(self):
         super().setUp()
         self.nrk.series["lis"] = ("LIS", [episode(1)])
 
-    def test_each_codec_is_read_once(self):
-        self.specs.codec = "HEVC"
+    def test_each_programme_is_read_once(self):
+        self.specs.found = {"video_codec": "HEVC", "channels": 2}
         self.search_series()
         self.later(days=3)
 
         self.assertEqual(self.specs.read, ["MDRE1"])
-        self.assertIn(".HEVC-", self.library.feed(["series"], str)[0]["title"])
+        self.assertIn(".AAC2.0.HEVC-", self.library.feed(["series"], str)[0]["title"])
 
     def test_an_unreadable_one_is_retried_hourly_not_every_minute(self):
-        self.specs.codec = None
+        self.specs.found = None
         [found] = self.search_series()
-        self.assertIn(".H.264-", found["title"])
+        self.assertIn(".AAC2.0.H.264-", found["title"])
 
         for _ in range(59):
             self.later(minutes=1)
@@ -445,6 +445,15 @@ class CodecTest(LibraryTest):
         self.assertEqual(len(self.specs.read), 1)
         self.later(minutes=1)
         self.assertEqual(len(self.specs.read), 2)
+
+    def test_episodes_stored_before_channels_were_are_read_again(self):
+        self.search_series()
+        old = {**self.queries.get(SERIES)["episodes"][0], "codec": "HEVC"}
+        del old["streams"]
+        self.queries.update(SERIES, episodes=[old])
+        self.later(minutes=1)
+
+        self.assertIn(".DD5.1.", self.library.feed(["series"], str)[0]["title"])
 
 
 if __name__ == "__main__":

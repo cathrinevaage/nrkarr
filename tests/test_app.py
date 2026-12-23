@@ -39,7 +39,7 @@ class RouteTest(unittest.TestCase):
             "Psapi.search": [HIT],
             "Psapi.seasons": [{"id": "1"}],
             "Psapi.episodes": [EPISODE],
-            "SpecBuilder.codec_label": "HEVC",
+            "SpecBuilder.streams": {"video_codec": "HEVC", "channels": 6},
         }.items():
             replaced = patch(f"nrkarr.app.{target}", return_value=value)
             replaced.start()

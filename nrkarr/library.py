@@ -65,8 +65,8 @@ class Library:
         self.titles_every = timedelta(days=config["schedule"]["titles_days"])
         self.grabbed_for = timedelta(days=config["schedule"]["grabbed_days"])
         self.index_due = None
-        # prfId -> when to try again to read a codec that failed.
-        self.codec_retries = {}
+        # prfId -> when to try again to read streams that failed.
+        self.stream_retries = {}
 
     # Searches
 
@@ -141,9 +141,9 @@ class Library:
 
     def _named(self, key, items, download_url):
         """Releases for some of a query's episodes, or its film, once
-        the codec that goes in their names is known."""
+        the codecs that go in their names are known."""
         now = self.clock()
-        self._read_codecs(key, [
+        self._read_streams(key, [
             item["prfId"] for item in items if _is_offered(item, now)
         ])
         wanted = {item["prfId"] for item in items}
@@ -188,28 +188,42 @@ class Library:
         ]
 
     def _labels(self, item):
-        codec = item.get("codec")
+        streams = item.get("streams")
 
-        return {**self.labels, "video_codec": codec} if codec else self.labels
+        if not streams:
+            return self.labels
 
-    def _read_codecs(self, key, prf_ids):
-        """Read each programme's codec once, and store it."""
+        surround = streams["channels"] == 6
+
+        return {
+            **self.labels,
+            "video_codec": streams["video_codec"],
+            "audio_codec": self.labels[
+                "surround_audio_codec" if surround else "audio_codec"
+            ],
+        }
+
+    def _read_streams(self, key, prf_ids):
+        """Read each programme's streams once, and store them."""
         query = self.queries.get(key)
         missing = {
             item["prfId"]
             for item in _items(query)
-            if item["prfId"] in prf_ids and not item.get("codec")
+            if item["prfId"] in prf_ids and not item.get("streams")
         }
-        codecs = {prf_id: self._codec(prf_id) for prf_id in missing}
+        streams = {prf_id: self._streams(prf_id) for prf_id in missing}
 
-        if not any(codecs.values()):
+        if not any(streams.values()):
             return
 
         # Read again: a check may have replaced the items meanwhile.
         with self.queries.lock:
             query = self.queries.get(key)
             updated = [
-                {**item, "codec": item.get("codec") or codecs.get(item["prfId"])}
+                {
+                    **item,
+                    "streams": item.get("streams") or streams.get(item["prfId"]),
+                }
                 for item in _items(query or {"kind": "series"})
             ]
 
@@ -221,29 +235,29 @@ class Library:
             else:
                 self.queries.update(key, episodes=updated)
 
-    def _codec(self, prf_id):
-        """The codec, or None when it cannot be read. That is not
+    def _streams(self, prf_id):
+        """The codecs, or None when they cannot be read. That is not
         tried again for an hour."""
         now = self.clock()
-        self.codec_retries = {
+        self.stream_retries = {
             failed: retry_at
-            for failed, retry_at in self.codec_retries.items()
+            for failed, retry_at in self.stream_retries.items()
             if retry_at > now
         }
 
-        if prf_id in self.codec_retries:
+        if prf_id in self.stream_retries:
             return None
 
         try:
-            codec = self.specs.codec_label(prf_id)
+            streams = self.specs.streams(prf_id)
         except FetchError as error:
-            log.warning("%s: codec unknown: %s", prf_id, error)
-            codec = None
+            log.warning("%s: streams unknown: %s", prf_id, error)
+            streams = None
 
-        if codec is None:
-            self.codec_retries[prf_id] = now + RETRY
+        if streams is None:
+            self.stream_retries[prf_id] = now + RETRY
 
-        return codec
+        return streams
 
     # Background checks
 
@@ -262,7 +276,7 @@ class Library:
         self._each_due("titles_due", self._refresh_titles)
         self._check_index()
         self._each_due("check_due", self._check_found)
-        self._read_feed_codecs()
+        self._read_feed_streams()
 
     def _each_due(self, field, check):
         for key, query in self.queries.all():
@@ -294,7 +308,7 @@ class Library:
                 log.info("%s: grabbed long ago, forgotten", key)
                 self.queries.forget(key)
 
-    def _read_feed_codecs(self):
+    def _read_feed_streams(self):
         for kind in INDEX_TYPES:
             listed = {
                 release["guid"] for release in self.feed([kind], lambda token: token)
@@ -302,7 +316,7 @@ class Library:
 
             for key, query in self.queries.all():
                 if query["kind"] == kind:
-                    self._read_codecs(key, listed)
+                    self._read_streams(key, listed)
 
     # Titles
 
@@ -558,14 +572,14 @@ class Library:
     def _store_program(self, key, prf_id, program):
         old = self.queries.get(key).get("program") or {}
         kept = {field: program.get(field) for field in KEPT_PROGRAM_FIELDS}
-        codec = old.get("codec") if old.get("prfId") == prf_id else None
+        streams = old.get("streams") if old.get("prfId") == prf_id else None
         now = self.clock()
         start = rights_start(program)
         coming = start is not None and start > now
         self.queries.update(
             key,
             program={
-                **kept, "prfId": prf_id, "codec": codec,
+                **kept, "prfId": prf_id, "streams": streams,
                 "available": is_on_demand(program, now),
             },
             check_due=(
@@ -601,8 +615,8 @@ class Library:
         now = self.clock()
 
         with self.queries.lock:
-            codecs = {
-                episode["prfId"]: episode.get("codec")
+            streams = {
+                episode["prfId"]: episode.get("streams")
                 for episode in (self.queries.get(key) or {}).get("episodes", [])
             }
             self.queries.update(
@@ -611,7 +625,7 @@ class Library:
                     {
                         **{field: episode.get(field) for field in KEPT_EPISODE_FIELDS},
                         "season": episode["season"],
-                        "codec": codecs.get(episode["prfId"]),
+                        "streams": streams.get(episode["prfId"]),
                         "available": is_available(episode),
                     }
                     for episode in fetched

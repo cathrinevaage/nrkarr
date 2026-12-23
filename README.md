@@ -122,7 +122,7 @@ key or the v4 read access token). Everything else has defaults.
 | `server.url_base` | prefix when behind a reverse proxy |
 | `server.state` | what has been asked for; keep it on the volume. A file from before films were supported is taken over, and kept as `.bak` |
 | `spec.*` | what the job spec asks for - see [What gets downloaded](#what-gets-downloaded) |
-| `release.*` | release-name parts and the bitrate used for the size estimate; `surround_audio_codec` is used when the first audio entry asks for six channels |
+| `release.*` | release-name parts and the bitrate used for the size estimate; `surround_audio_codec` is used for programmes whose first audio track has six channels, and `video_codec` when NRK's stream list cannot be read |
 | `cache.ttl` | seconds before a new search checks the same series at NRK again |
 | `schedule.*` | how often to check - see [RSS](#rss): `index_minutes` (60), `series_hours` (24), `titles_days` (7); and `grabbed_days` (30), how long a grabbed film stays listed |
 

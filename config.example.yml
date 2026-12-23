@@ -39,7 +39,7 @@ release:
   resolution: 1080p
   video_codec: H.264
   audio_codec: AAC2.0
-  surround_audio_codec: DD5.1     # used when the first audio entry asks for 6 channels
+  surround_audio_codec: DD5.1     # used when the first audio track has 6 channels
   # Sonarr acts on the advertised size, so it has to be a real number.
   # yt-dlp reports ~15 Mbps for 1440p HEVC on NRK; 1080p AVC sits near
   # a third of that. Tune here if releases start failing size limits.

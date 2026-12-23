@@ -35,7 +35,7 @@ def create_app(config):
         Skyhook(),
         queries,
         specs,
-        release_labels(config),
+        config["release"],
         config,
     )
     # For __main__, which runs the background checks.
@@ -125,17 +125,6 @@ def create_app(config):
         return {"status": "ok", "queries": dict(counts)}
 
     return app
-
-
-def release_labels(config):
-    """The release name says what the first audio track asks for."""
-    audio = config["spec"].get("audio") or []
-    labels = dict(config["release"])
-
-    if audio and audio[0].get("channels") == 6:
-        labels["audio_codec"] = labels.get("surround_audio_codec", "DD5.1")
-
-    return labels
 
 
 def _disposition(name):
