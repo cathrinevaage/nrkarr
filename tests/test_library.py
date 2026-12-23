@@ -132,9 +132,15 @@ class Skyhook:
         return "Still Breathing"
 
 
+STREAMS = {
+    "video_codec": "H.264", "height": 1080, "range": "SDR",
+    "bitrate": 8_000_000, "channels": 6,
+}
+
+
 class Specs:
     def __init__(self):
-        self.found = {"video_codec": "H.264", "channels": 6}
+        self.found = STREAMS
         self.read = []
 
     def streams(self, prf_id):
@@ -427,7 +433,7 @@ class StreamsTest(LibraryTest):
         self.nrk.series["lis"] = ("LIS", [episode(1)])
 
     def test_each_programme_is_read_once(self):
-        self.specs.found = {"video_codec": "HEVC", "channels": 2}
+        self.specs.found = {**STREAMS, "video_codec": "HEVC", "channels": 2}
         self.search_series()
         self.later(days=3)
 
@@ -446,14 +452,30 @@ class StreamsTest(LibraryTest):
         self.later(minutes=1)
         self.assertEqual(len(self.specs.read), 2)
 
-    def test_episodes_stored_before_channels_were_are_read_again(self):
+    def test_streams_an_older_version_stored_are_read_again(self):
         self.search_series()
-        old = {**self.queries.get(SERIES)["episodes"][0], "codec": "HEVC"}
-        del old["streams"]
+        old = {
+            **self.queries.get(SERIES)["episodes"][0],
+            "streams": {"video_codec": "HEVC", "channels": 2},
+        }
         self.queries.update(SERIES, episodes=[old])
         self.later(minutes=1)
 
-        self.assertIn(".DD5.1.", self.library.feed(["series"], str)[0]["title"])
+        self.assertIn(".DD5.1.H.264-", self.library.feed(["series"], str)[0]["title"])
+
+    def test_name_and_size_follow_the_streams(self):
+        [large] = self.search_series()
+        self.queries.update(SERIES, episodes=[{
+            **self.queries.get(SERIES)["episodes"][0],
+            "streams": {
+                **STREAMS, "height": 720, "range": "HLG",
+                "bitrate": 2_000_000, "channels": 1,
+            },
+        }])
+        [small] = self.library.feed(["series"], str)
+
+        self.assertIn(".720p.NRK.WEB-DL.AAC1.0.HLG.H.264-", small["title"])
+        self.assertEqual(large["size"], 4 * small["size"])
 
 
 if __name__ == "__main__":

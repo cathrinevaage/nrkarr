@@ -39,7 +39,10 @@ class RouteTest(unittest.TestCase):
             "Psapi.search": [HIT],
             "Psapi.seasons": [{"id": "1"}],
             "Psapi.episodes": [EPISODE],
-            "SpecBuilder.streams": {"video_codec": "HEVC", "channels": 6},
+            "SpecBuilder.streams": {
+                "video_codec": "HEVC", "height": 720, "range": "SDR",
+                "bitrate": 5_000_000, "channels": 6,
+            },
         }.items():
             replaced = patch(f"nrkarr.app.{target}", return_value=value)
             replaced.start()
@@ -50,7 +53,7 @@ class RouteTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         titles = [t.text for t in ElementTree.fromstring(response.data).iter("title")][1:]
-        self.assertEqual(titles, ["Show.S01E01.Pilot.1080p.NRK.WEB-DL.DD5.1.HEVC-Nrkarr"])
+        self.assertEqual(titles, ["Show.S01E01.Pilot.720p.NRK.WEB-DL.DD5.1.HEVC-Nrkarr"])
 
     def test_an_rss_poll_gets_the_kind_it_asks_for(self):
         self.client.get("/api?t=tvsearch&tvdbid=1&apikey=k")

@@ -24,6 +24,7 @@ spec:
   container: mkv
   video:
     format: "bestvideo[height<=1080]"
+  hdr: false              # true takes NRK's HDR (HLG) stream where there is one
   audio:
     - { channels: 6, title: "Norsk 5.1", language: nob, flags: [default], optional: true }
     - { channels: 2, title: "Norsk",     language: nob }
@@ -33,16 +34,16 @@ spec:
   embed: [chapters, thumbnail, metadata]
   sidecar: []
 
+# Resolution, codecs and bitrate are read from NRK per programme. The
+# ones here are used when NRK's stream list cannot be read.
 release:
   group: Nrkarr
   source: NRK
   resolution: 1080p
   video_codec: H.264
   audio_codec: AAC2.0
-  surround_audio_codec: DD5.1     # used when the first audio track has 6 channels
-  # Sonarr acts on the advertised size, so it has to be a real number.
-  # yt-dlp reports ~15 Mbps for 1440p HEVC on NRK; 1080p AVC sits near
-  # a third of that. Tune here if releases start failing size limits.
+  mono_audio_codec: AAC1.0        # when the first audio track has 1 channel
+  surround_audio_codec: DD5.1     # when it has 6
   bitrate_mbps: 5
 
 cache:

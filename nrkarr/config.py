@@ -25,6 +25,7 @@ DEFAULTS = {
     "spec": {
         "container": "mkv",
         "video": {"format": "bestvideo[height<=1080]"},
+        "hdr": False,
         "audio": [
             {"channels": 6, "title": "Norsk 5.1", "language": "nob",
              "flags": ["default"], "optional": True},
@@ -44,6 +45,7 @@ DEFAULTS = {
         "resolution": "1080p",
         "video_codec": "H.264",
         "audio_codec": "AAC2.0",
+        "mono_audio_codec": "AAC1.0",
         "surround_audio_codec": "DD5.1",   # NRK's 6-channel group is AC-3
         "bitrate_mbps": 5,
     },

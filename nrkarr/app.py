@@ -107,7 +107,7 @@ def create_app(config):
     @app.get("/nzb/<token>")
     def download(token):
         prf_id, name = releases.decode_token(token)
-        spec = specs.build(prf_id, name)
+        spec = specs.build(prf_id, name, library.original_language(prf_id))
         library.grabbed(prf_id)
 
         return Response(

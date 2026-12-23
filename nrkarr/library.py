@@ -123,6 +123,17 @@ class Library:
             if query["kind"] == "movie" and query.get("nrk_id") == prf_id:
                 self.queries.update(key, grabbed_at=self.clock().isoformat())
 
+    def original_language(self, prf_id):
+        """TMDB's language for what a programme belongs to."""
+        return next(
+            (
+                query.get("original_language")
+                for _, query in self.queries.all()
+                if any(item["prfId"] == prf_id for item in _items(query))
+            ),
+            None,
+        )
+
     def _prepare(self, key):
         query = self.queries.get(key)
 
@@ -190,17 +201,20 @@ class Library:
     def _labels(self, item):
         streams = item.get("streams")
 
-        if not streams:
+        if not _is_current(streams):
             return self.labels
 
-        surround = streams["channels"] == 6
+        audio = {1: "mono_audio_codec", 6: "surround_audio_codec"}
 
         return {
             **self.labels,
+            "resolution": f"{streams['height']}p",
             "video_codec": streams["video_codec"],
             "audio_codec": self.labels[
-                "surround_audio_codec" if surround else "audio_codec"
+                audio.get(streams["channels"], "audio_codec")
             ],
+            "hdr": "" if streams["range"] == "SDR" else streams["range"],
+            "bitrate_mbps": streams["bitrate"] / 1_000_000,
         }
 
     def _read_streams(self, key, prf_ids):
@@ -209,7 +223,7 @@ class Library:
         missing = {
             item["prfId"]
             for item in _items(query)
-            if item["prfId"] in prf_ids and not item.get("streams")
+            if item["prfId"] in prf_ids and not _is_current(item.get("streams"))
         }
         streams = {prf_id: self._streams(prf_id) for prf_id in missing}
 
@@ -222,7 +236,7 @@ class Library:
             updated = [
                 {
                     **item,
-                    "streams": item.get("streams") or streams.get(item["prfId"]),
+                    "streams": streams.get(item["prfId"]) or item.get("streams"),
                 }
                 for item in _items(query or {"kind": "series"})
             ]
@@ -293,6 +307,9 @@ class Library:
 
     def _is_due(self, query, field):
         """A time never set is due."""
+        if field == "titles_due" and "original_language" not in query:
+            return True
+
         due = query.get(field)
 
         return due is None or datetime.fromisoformat(due) <= self.clock()
@@ -322,8 +339,12 @@ class Library:
 
     def _refresh_titles(self, key):
         # Set first, so that a failure is retried in an hour.
-        self.queries.update(key, titles_due=self._from_now(RETRY))
         query = self.queries.get(key)
+        self.queries.update(
+            key,
+            titles_due=self._from_now(RETRY),
+            original_language=query.get("original_language"),
+        )
         is_movie = query["kind"] == "movie"
         details = (
             self.tmdb.movie(query["id"]) if is_movie
@@ -338,6 +359,7 @@ class Library:
         fields = {
             "titles": nrk_titles(details),
             "year": release_year(details),
+            "original_language": details.get("original_language"),
             # What was rejected may fit what TMDB says now.
             "rejected": [],
         }
@@ -657,6 +679,11 @@ def _items(query):
         return [query["program"]] if query.get("program") else []
 
     return query.get("episodes", [])
+
+
+def _is_current(streams):
+    """Streams stored by an older version say less."""
+    return bool(streams) and "height" in streams
 
 
 def _is_offered(item, now):

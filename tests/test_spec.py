@@ -40,7 +40,7 @@ class SpecTest(unittest.TestCase):
 
         self.assertEqual(spec["url"], "https://tv.nrk.no/se?v=MDRE1")
         self.assertEqual(spec["video"], {"format": "bestvideo[height<=1080]"})
-        self.assertEqual([a["title"] for a in spec["audio"]], ["Norsk 5.1", "Norsk", "Synstolking"])
+        self.assertEqual([a["title"] for a in spec["audio"]], ["5.1", "", "Synstolking"])
         self.assertEqual([a["format"] for a in spec["audio"]],
                          ["bestaudio[format_id^=aud3]", "bestaudio[format_id^=aud2]", "bestaudio[format_id^=aud2]"])
         self.assertNotIn("channels", spec["audio"][0])
@@ -56,7 +56,7 @@ class SpecTest(unittest.TestCase):
         with patch("nrkarr.hls.fetch", return_value=MASTER):
             spec = subject.build("MDRE1", "x")
 
-        self.assertEqual([a["title"] for a in spec["audio"]], ["Norsk 5.1", "Norsk"])
+        self.assertEqual([a["title"] for a in spec["audio"]], ["5.1", ""])
 
     def test_unplayable_described_version_means_no_described_track(self):
         unplayable = {"playability": "nonPlayable", "playable": None}
@@ -65,7 +65,7 @@ class SpecTest(unittest.TestCase):
         with patch("nrkarr.hls.fetch", return_value=MASTER):
             spec = subject.build("MDRE1", "x")
 
-        self.assertEqual([a["title"] for a in spec["audio"]], ["Norsk 5.1", "Norsk"])
+        self.assertEqual([a["title"] for a in spec["audio"]], ["5.1", ""])
 
     def test_falls_back_to_psapi_subtitles_when_the_master_is_unreadable(self):
         subject = builder({"MDRE1": MANIFEST})
@@ -82,7 +82,7 @@ class SpecTest(unittest.TestCase):
         with patch("nrkarr.hls.fetch", side_effect=FetchError("geo")):
             spec = subject.build("MDRE1", "x")
 
-        self.assertEqual([(a["title"], a["format"]) for a in spec["audio"]], [("Norsk", "bestaudio")])
+        self.assertEqual([(a["title"], a["format"]) for a in spec["audio"]], [("", "bestaudio")])
 
     def test_unknown_programme_yields_no_subtitles_but_a_valid_spec(self):
         spec = builder({}).build("NOPE", "x")
@@ -101,3 +101,58 @@ class SpecTest(unittest.TestCase):
 
         with patch("nrkarr.hls.fetch", return_value=stereo):
             self.assertEqual(subject.streams("MDRE1")["channels"], 2)
+
+    def audio(self, master, original_language=None):
+        with patch("nrkarr.hls.fetch", return_value=master):
+            spec = builder({"MDRE1": MANIFEST}).build("MDRE1", "x", original_language)
+
+        return [(track["title"], track["language"]) for track in spec["audio"]]
+
+    def test_audio_gets_the_language_nrk_gives(self):
+        english = MASTER.replace('LANGUAGE="und",NAME="Undetermined"', 'LANGUAGE="en",NAME="English"')
+
+        self.assertEqual(self.audio(english), [("English 5.1", "eng"), ("English", "eng")])
+
+    def test_undetermined_audio_is_norwegian_only_for_a_norwegian_original(self):
+        self.assertEqual(self.audio(MASTER, "no"), [("Norsk 5.1", "nob"), ("Norsk", "nob")])
+        self.assertEqual(self.audio(MASTER, "ru"), [("5.1", "und"), ("", "und")])
+
+    def test_mono_audio_is_taken_when_there_is_no_stereo(self):
+        mono = MASTER.replace('CHANNELS="2"', 'CHANNELS="1"').replace('CHANNELS="6"', 'CHANNELS="1"')
+        subject = builder({"MDRE1": MANIFEST})
+
+        with patch("nrkarr.hls.fetch", return_value=mono):
+            self.assertEqual(subject.streams("MDRE1")["channels"], 1)
+            self.assertEqual(
+                [a["format"] for a in subject.build("MDRE1", "x")["audio"]],
+                ["bestaudio[format_id^=aud3]"],
+            )
+
+    def test_the_sdr_stream_is_asked_for_by_codec_when_there_is_an_hdr_one(self):
+        subject = builder({"MDRE1": MANIFEST})
+        mixed = MASTER.replace('CODECS="hvc1",', 'CODECS="hvc1",VIDEO-RANGE=HLG,')
+
+        with patch("nrkarr.hls.fetch", return_value=mixed):
+            spec = subject.build("MDRE1", "x")
+            streams = subject.streams("MDRE1")
+
+        self.assertEqual(spec["video"]["format"], "bestvideo[height<=1080][vcodec^=avc1]")
+        self.assertEqual((streams["video_codec"], streams["range"]), ("H.264", "SDR"))
+
+    def test_a_translation_on_its_own_is_not_forced(self):
+        alone = deepcopy(MANIFEST)
+        del alone["playable"]["subtitles"][1]
+
+        with patch("nrkarr.hls.fetch", side_effect=FetchError("geo")):
+            spec = builder({"MDRE1": alone}).build("MDRE1", "x")
+
+        self.assertEqual(spec["subtitles"][0]["flags"], [])
+
+    def test_a_programme_that_expired_after_the_search_still_gets_a_spec(self):
+        expired = {"playability": "nonPlayable", "playable": None}
+
+        self.assertEqual(builder({"MDRE1": expired}).build("MDRE1", "x")["subtitles"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

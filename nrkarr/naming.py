@@ -49,6 +49,7 @@ def release_name(series_title, season, episode, episode_title, release):
         release["source"],
         "WEB-DL",
         release["audio_codec"],
+        release.get("hdr", ""),
         dotted(release["video_codec"]),
     ]
 
@@ -65,6 +66,7 @@ def movie_release_name(title, year, release):
         release["source"],
         "WEB-DL",
         release["audio_codec"],
+        release.get("hdr", ""),
         dotted(release["video_codec"]),
     ]
 

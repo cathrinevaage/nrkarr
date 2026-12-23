@@ -7,6 +7,7 @@ import re
 
 from . import hls
 from .http import FetchError
+from .tmdb import NORWEGIAN_LANGUAGES
 
 log = logging.getLogger(__name__)
 
@@ -19,7 +20,8 @@ class SpecBuilder:
         self.psapi = psapi
         self.config = config          # the "spec" section
 
-    def build(self, prf_id, name):
+    def build(self, prf_id, name, original_language=None):
+        """original_language is TMDB's, for audio NRK gives none."""
         manifest, master_text, master = self.master(prf_id)
         groups = hls.audio_groups(master_text) if master_text else []
 
@@ -27,14 +29,18 @@ class SpecBuilder:
             "url": WATCH_URL.format(prf_id=prf_id),
             "name": name,
             "container": self.config["container"],
-            "video": dict(self.config["video"]),
-            "audio": self.audio_entries(self.config["audio"], groups),
+            "video": self.video(master_text),
+            "audio": [
+                entry for entry, _ in self.audio_tracks(
+                    self.config["audio"], groups, original_language
+                )
+            ],
             "subtitles": self.subtitles(prf_id, manifest, master_text, master),
             "embed": list(self.config["embed"]),
             "sidecar": list(self.config["sidecar"]),
         }
 
-        described = self.described_audio(prf_id)
+        described = self.described_audio(prf_id, original_language)
 
         if described:
             spec["audio"].append(described)
@@ -42,39 +48,45 @@ class SpecBuilder:
         return spec
 
     def streams(self, prf_id):
-        """What the release name says about the programme: the video
-        codec, within the configured height cap, and the channels of
-        the first audio track build() will ask for. None when the
-        master cannot be read."""
+        """What the release name and size say about the programme, from
+        the streams build() asks for. None when the master cannot be
+        read."""
         _, master_text, _ = self.master(prf_id)
+        picked = self.picked_video(master_text)
 
-        if not master_text:
+        if picked is None:
             return None
 
-        codec = hls.codec_label(hls.video_variants(master_text), self.max_height())
-
-        if codec is None:
-            return None
+        tracks = self.audio_tracks(
+            self.config["audio"], hls.audio_groups(master_text), None
+        )
 
         return {
-            "video_codec": codec,
-            "channels": self.first_channels(hls.audio_groups(master_text)),
+            "video_codec": hls.codec_label(picked["codec"]),
+            "height": picked["height"],
+            "range": picked["range"],
+            "bitrate": picked["bitrate"],
+            "channels": tracks[0][1] if tracks else None,
         }
 
-    def first_channels(self, groups):
-        """Skips what audio_entries() skips."""
-        available = {group["channels"] for group in groups}
+    def picked_video(self, master_text):
+        return hls.pick_video(
+            hls.video_variants(master_text), self.max_height(), self.config["hdr"]
+        )
 
-        for template in self.config["audio"]:
-            channels = template.get("channels")
+    def video(self, master_text):
+        """yt-dlp does not see that a stream of NRK's is HDR and takes
+        it, so the codec of the SDR one is asked for by name."""
+        video = dict(self.config["video"])
+        picked = self.picked_video(master_text)
+        ranges = {variant["range"] for variant in hls.video_variants(master_text)}
+        # An alternative or a merge cannot be narrowed by appending.
+        simple = not set("/+,") & set(video.get("format", "/"))
 
-            if channels in available:
-                return channels
+        if picked and picked["range"] == "SDR" and ranges != {"SDR"} and simple:
+            video["format"] += f"[vcodec^={picked['codec'].split('.')[0]}]"
 
-            if channels is None or not template.get("optional"):
-                return None
-
-        return None
+        return video
 
     def max_height(self):
         found = re.search(r"height<=(\d+)", self.config["video"].get("format", ""))
@@ -100,29 +112,47 @@ class SpecBuilder:
             log.warning("%s: HLS master unreadable (%s)", prf_id, error)
             return manifest, "", ""
 
-    def audio_entries(self, templates, groups):
-        """Config names channel counts; the master says which group has
-        them. A template with no matching group is dropped when
-        optional, and falls back to plain bestaudio when required."""
-        entries = []
+    def audio_tracks(self, templates, groups, original_language):
+        """(spec entry, channels) per track. Config names channel
+        counts; the master says which group has them. A template with
+        no matching group is dropped when optional. When required, and
+        nothing else was found, it takes the best audio there is."""
+        tracks = []
 
         for template in templates:
-            entry = {key: value for key, value in template.items() if key != "channels"}
-            channels = template.get("channels")
+            group = hls.best_group(groups, template.get("channels"))
 
-            if channels is None:
-                entry.setdefault("format", "bestaudio")
-            else:
-                selector = hls.audio_selector(groups, channels) if groups else None
-
-                if selector is None and template.get("optional"):
+            if group is None:
+                if template.get("optional") or tracks:
                     continue
 
-                entry["format"] = selector or "bestaudio"
+                group = hls.best_group(groups)
 
-            entries.append(entry)
+            tracks.append((
+                self.audio_entry(template, group, original_language),
+                group["channels"] if group else None,
+            ))
 
-        return entries
+        return tracks
+
+    def audio_entry(self, template, group, original_language):
+        """The language is NRK's. Where NRK says it is undetermined, a
+        Norwegian original is taken to be in Norwegian; anything else
+        may be dubbed or not, and stays undetermined."""
+        entry = {key: value for key, value in template.items() if key != "channels"}
+        language = group["language"] if group else "und"
+
+        if language == "und" and original_language in NORWEGIAN_LANGUAGES:
+            language = "nob"
+
+        entry["format"] = hls.audio_selector(group) if group else "bestaudio"
+
+        if language != template.get("language"):
+            entry["title"] = _track_title(language, group)
+
+        entry["language"] = language
+
+        return entry
 
     def subtitles(self, prf_id, manifest, master_text, master):
         """From the HLS master when it can be read; from psapi's own
@@ -138,14 +168,17 @@ class SpecBuilder:
         return self.psapi_subtitles(manifest)
 
     def psapi_subtitles(self, manifest):
-        """psapi lists two files: type nor is the forced track, type
-        ttv the SDH one. Verified against the files themselves."""
+        """psapi lists up to two files: type ttv is the SDH one, and
+        type nor beside it the forced one. On its own, nor is an
+        ordinary translation."""
+        listed = (manifest.get("playable") or {}).get("subtitles") or []
+        has_full = any(subtitle.get("type") == "ttv" for subtitle in listed)
         entries = []
 
-        for subtitle in manifest.get("playable", {}).get("subtitles") or []:
+        for subtitle in listed:
             flags = ["default"] if subtitle.get("defaultOn") else []
 
-            if subtitle.get("type") == "nor":
+            if subtitle.get("type") == "nor" and has_full:
                 flags.append("forced")
             elif subtitle.get("type") == "ttv":
                 flags.append("hearing_impaired")
@@ -159,7 +192,7 @@ class SpecBuilder:
 
         return entries
 
-    def described_audio(self, prf_id):
+    def described_audio(self, prf_id, original_language):
         """NRK publishes synstolking as a sibling programme, <id>SYNS,
         with the same cut; its audio joins the main file as a track."""
         template = self.config.get("described_audio")
@@ -174,9 +207,22 @@ class SpecBuilder:
             return None
 
         groups = hls.audio_groups(master_text) if master_text else []
-        entries = self.audio_entries([template], groups)
+        tracks = self.audio_tracks([template], groups, original_language)
 
-        if not entries:
+        if not tracks:
             return None
 
-        return {**entries[0], "url": WATCH_URL.format(prf_id=described_id)}
+        return {
+            **tracks[0][0],
+            "title": template.get("title", ""),
+            "url": WATCH_URL.format(prf_id=described_id),
+        }
+
+
+def _track_title(language, group):
+    surround = group is not None and group["channels"] == 6
+
+    if language == "und":
+        return "5.1" if surround else ""
+
+    return group["name"] + (" 5.1" if surround else "")

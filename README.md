@@ -15,7 +15,7 @@ nrkarr   tvdbid  -> TMDB /find        -> original_name "LIS", original_language 
          "LIS"   -> psapi /search     -> serie/lis
          tvdbid  -> Skyhook           -> Sonarr's title "Still Breathing"
          lis, 1  -> psapi /seasons/1  -> episodes with sequenceNumber, prfId
-         -> Still.Breathing.S01E01.Nattevakt.1080p.NRK.WEB-DL.AAC2.0.H.264-Nrkarr
+         -> Still.Breathing.S01E01.Nattevakt.1080p.NRK.WEB-DL.DD5.1.H.264-Nrkarr
 Sonarr   grabs -> GET /nzb/<token> -> faux NZB with the job spec -> ytdlparr
 ```
 
@@ -45,7 +45,7 @@ Radarr   movie?tmdbid=38323   (or imdbid=0076340)
 nrkarr   tmdbid  -> TMDB /movie        -> "Мама", NO alt title "Med Grimm og gru",
                                           no translation "Med Grimm Og Gru"; "Mama", 1977
          each    -> psapi /search      -> program/FBUA61001682 "Med Grimm og Gru"
-         -> Mama.1977.1080p.NRK.WEB-DL.DD5.1.H.264-Nrkarr   (attrs tmdbid, imdb)
+         -> Mama.1977.720p.NRK.WEB-DL.AAC2.0.H.264-Nrkarr   (attrs tmdbid, imdb)
 ```
 
 NRK lists a foreign film under its Norwegian title, so a film matches
@@ -122,13 +122,12 @@ key or the v4 read access token). Everything else has defaults.
 | `server.url_base` | prefix when behind a reverse proxy |
 | `server.state` | what has been asked for; keep it on the volume. A file from before films were supported is taken over, and kept as `.bak` |
 | `spec.*` | what the job spec asks for - see [What gets downloaded](#what-gets-downloaded) |
-| `release.*` | release-name parts and the bitrate used for the size estimate; `surround_audio_codec` is used for programmes whose first audio track has six channels, and `video_codec` when NRK's stream list cannot be read |
+| `release.*` | release-name parts. Resolution, codecs, HDR and size come from the streams NRK has; `resolution`, `video_codec`, `audio_codec` and `bitrate_mbps` are used when NRK's stream list cannot be read. `mono_audio_codec` and `surround_audio_codec` name one- and six-channel audio |
 | `cache.ttl` | seconds before a new search checks the same series at NRK again |
 | `schedule.*` | how often to check - see [RSS](#rss): `index_minutes` (60), `series_hours` (24), `titles_days` (7); and `grabbed_days` (30), how long a grabbed film stays listed |
 
-Sonarr acts on the advertised size, so `release.bitrate_mbps` should
-be roughly right for the format in `spec.format`. NRK's 1080p streams
-run 6-9 Mbps; the default of 5 sits under that.
+Sonarr acts on the advertised size. It is the length times the average
+bitrate NRK lists for the stream that gets downloaded.
 
 ### Environment overrides
 
@@ -295,6 +294,10 @@ Per episode nrkarr builds a [tracks-mode spec](https://github.com/cathrinevaage/
 from what NRK actually publishes for that programme:
 
 - **Video** - `spec.video.format`, default `bestvideo[height<=1080]`.
+  Some programmes have an HDR (HLG) stream beside the normal one, and
+  yt-dlp takes it without seeing that it is HDR. nrkarr asks for the
+  normal one unless `spec.hdr` is true; when NRK only has HDR, the
+  release name says so.
 - **Audio** - `spec.audio` names channel counts, not selectors, because
   yt-dlp exposes neither channels nor bitrate for NRK's audio groups.
   nrkarr reads the programme's HLS master, finds the group with that
@@ -302,6 +305,9 @@ from what NRK actually publishes for that programme:
   `bestaudio[format_id^=<group>]`. Defaults: 5.1 as default track
   (optional - dropped when the programme has none), stereo required.
   NRK's 6-channel group is AC-3, hence `DD5.1` in the release name.
+  Language and title are NRK's. Where NRK gives no language, the audio
+  is tagged Norwegian if TMDB says the original is, and otherwise left
+  undetermined.
 - **Synstolking** - NRK publishes audio description as a sibling
   programme, `<id>SYNS`, with the same cut. When it is playable its
   stereo track is added, titled per `spec.described_audio` and flagged
@@ -310,7 +316,8 @@ from what NRK actually publishes for that programme:
   plain "Norsk" track lives; yt-dlp never lists it because the NRK
   extractor fetches the master with subtitles stripped. Names come from
   NRK, `hearing_impaired` from the master's characteristics, `forced`
-  from the name matching `spec.forced_title_pattern`. If the master
+  from the name matching `spec.forced_title_pattern`, or for a plain
+  track beside one named "på all tale". If the master
   cannot be read, psapi's two files are used (forced and SDH).
 
 For episode 1 of LIS that is: 5.1, stereo, Synstolking; Norsk,
