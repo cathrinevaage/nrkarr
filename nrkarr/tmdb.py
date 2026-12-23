@@ -1,13 +1,14 @@
-"""Resolves a tvdbid to the title NRK knows the series by.
+"""Looks up the titles NRK might list a series or film under.
 
-TVDB and Sonarr hold the English title ("Still Breathing"); NRK only
-knows the original ("LIS"). TMDB carries both, and its /find endpoint
-takes an external id directly, so this is one call.
+Sonarr and Radarr hold the English title ("Still Breathing", "Mama");
+NRK uses the original ("LIS") or a Norwegian one ("Med Grimm og Gru").
+TMDB carries them all.
 """
 
-from .http import get_json
+from .http import FetchError, get_json
 
 BASE_URL = "https://api.themoviedb.org/3"
+NORWEGIAN_LANGUAGES = ("no", "nb", "nn")
 
 
 class Tmdb:
@@ -16,19 +17,45 @@ class Tmdb:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
-    def find_by_tvdb_id(self, tvdb_id):
-        """The series as TMDB holds it, or None when nothing matches."""
-        payload = get_json(
-            f"{self.base_url}/find/{tvdb_id}",
-            params={"external_source": "tvdb_id", **self._key_param()},
+    def series(self, tvdb_id):
+        """The series with every title it goes by, or None when TMDB
+        does not know the tvdbid."""
+        results = self._find(tvdb_id, "tvdb_id").get("tv_results", [])
+
+        return self._details(f"/tv/{results[0]['id']}") if results else None
+
+    def movie(self, tmdb_id):
+        """The film with every title it goes by, or None when TMDB
+        does not know the id."""
+        return self._details(f"/movie/{tmdb_id}")
+
+    def find_movie_by_imdb_id(self, imdb_id):
+        """The TMDB id of the film behind an imdb id, or None."""
+        results = self._find(imdb_id, "imdb_id").get("movie_results", [])
+
+        return results[0]["id"] if results else None
+
+    def _find(self, external_id, source):
+        return self._get(f"/find/{external_id}", {"external_source": source})
+
+    def _details(self, path):
+        try:
+            return self._get(
+                path, {"append_to_response": "alternative_titles,translations"}
+            )
+        except FetchError as error:
+            if error.status == 404:
+                return None
+
+            raise
+
+    def _get(self, path, params):
+        return get_json(
+            f"{self.base_url}{path}",
+            params={**params, **self._key_param()},
             headers=self._key_header(),
             timeout=self.timeout,
         )
-
-        results = payload.get("tv_results", [])
-
-        return results[0] if results else None
-
 
     def _is_v3_key(self):
         """TMDB issues two kinds of credential: a 32-hex v3 key sent as
@@ -47,6 +74,38 @@ class Tmdb:
         return {"Authorization": f"Bearer {self.api_key}"}
 
 
-def original_title(series):
-    return series.get("original_name") or series.get("name")
+def original_title(item):
+    """Films have titles, series have names."""
+    return item.get("original_title") or item.get("original_name")
 
+
+def nrk_titles(item):
+    """Every title NRK might use: the original, the Norwegian
+    alternative titles and the Norwegian translations. The English
+    title is left out: a common word would match other programmes."""
+    alternative = item.get("alternative_titles") or {}
+    alternatives = [
+        title["title"]
+        # Films keep them under "titles", series under "results".
+        for title in alternative.get("titles") or alternative.get("results") or []
+        if title.get("iso_3166_1") == "NO"
+    ]
+    translations = [
+        (translation.get("data") or {}).get("title")
+        or (translation.get("data") or {}).get("name")
+        for translation in (item.get("translations") or {}).get("translations", [])
+        if translation.get("iso_639_1") in NORWEGIAN_LANGUAGES
+    ]
+    titles = [original_title(item), *alternatives, *translations]
+
+    return list({
+        title.strip().casefold(): title.strip()
+        for title in titles
+        if title and title.strip()
+    }.values())
+
+
+def release_year(item):
+    date = item.get("release_date") or item.get("first_air_date") or ""
+
+    return int(date[:4]) if date[:4].isdigit() else None

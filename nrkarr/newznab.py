@@ -4,6 +4,7 @@ from email.utils import format_datetime, parsedate_to_datetime
 from xml.sax.saxutils import escape, quoteattr
 
 CATEGORY_TV = "5000"
+CATEGORY_MOVIES = "2000"
 
 CAPS = """<?xml version="1.0" encoding="UTF-8"?>
 <caps>
@@ -12,11 +13,14 @@ CAPS = """<?xml version="1.0" encoding="UTF-8"?>
   <searching>
     <search available="yes" supportedParams="q" />
     <tv-search available="yes" supportedParams="q,tvdbid,season,ep" />
-    <movie-search available="no" supportedParams="q" />
+    <movie-search available="yes" supportedParams="q,imdbid,tmdbid" />
     <audio-search available="no" supportedParams="q" />
     <book-search available="no" supportedParams="q" />
   </searching>
   <categories>
+    <category id="2000" name="Movies">
+      <subcat id="2040" name="Movies/HD" />
+    </category>
     <category id="5000" name="TV">
       <subcat id="5040" name="TV/HD" />
     </category>
@@ -24,20 +28,32 @@ CAPS = """<?xml version="1.0" encoding="UTF-8"?>
 </caps>
 """
 
+# Newznab attr name -> release key, for whichever the release carries.
+ID_ATTRIBUTES = (
+    ("tvdbid", "tvdb_id"),
+    ("season", "season"),
+    ("episode", "episode"),
+    ("tmdbid", "tmdb_id"),
+    ("imdb", "imdb"),
+)
+
 
 def attribute(name, value):
     return f'      <newznab:attr name="{name}" value={quoteattr(str(value))} />'
 
 
 def item(release):
-    """One release. Sonarr reads title, size and the enclosure URL;
-    the attrs let it match without reparsing the name."""
+    """One release. Sonarr and Radarr read title, size and the
+    enclosure URL; the attrs let them match without reparsing the
+    name."""
     attributes = [
-        attribute("category", CATEGORY_TV),
+        attribute("category", release["category"]),
         attribute("size", release["size"]),
-        attribute("tvdbid", release["tvdb_id"]),
-        attribute("season", release["season"]),
-        attribute("episode", release["episode"]),
+        *[
+            attribute(name, release[key])
+            for name, key in ID_ATTRIBUTES
+            if key in release
+        ],
     ]
 
     return "\n".join([

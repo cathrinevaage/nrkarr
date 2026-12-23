@@ -1,129 +1,131 @@
-"""The tvdbid -> slug join.
+"""Deciding which NRK title a query means.
 
-Sonarr queries by tvdbid; NRK knows slugs. The join is derived, not
-hand-maintained: tvdbid -> original title -> psapi search -> slug.
-
-The original title only finds the series. Releases are named with the
-title Sonarr knows, or Sonarr cannot match them and refuses to import.
+Titles must match exactly, ignoring case: psapi's search is fuzzy, and
+a fuzzy hit must never become a release. What is left is telling apart
+titles that several programmes share.
 """
 
-import logging
-from dataclasses import dataclass
-
-from .http import FetchError
-from .tmdb import original_title
-
-log = logging.getLogger(__name__)
-
-
-class Unresolved(Exception):
-    """No NRK series could be matched to this tvdbid."""
-
-
-@dataclass(frozen=True)
-class ResolvedSeries:
-    tvdb_id: int
-    slug: str
-    title: str
+# NRK's length over TMDB's, measured on NRK's film page (December
+# 2026): real matches ran from 0.88 to 1.08.
+SHORTEST = 0.87
+LONGEST = 1.10
+# TMDB counts whole minutes, which is a large share of a short film.
+SLACK_MINUTES = 2
+# Television often runs 24 fps films at 25.
+PAL_SPEEDUP = 25 / 24
+# Closer than this, length does not say which programme is the film.
+TOO_CLOSE = 0.03
+YEARS_APART = 3
 
 
-def first_air_year(series):
-    date = series.get("first_air_date") or ""
+def exact_matches(hits, titles):
+    """Ids of the hits titled exactly one of the titles, each once."""
+    wanted = {title.casefold() for title in titles}
 
-    return int(date[:4]) if date[:4].isdigit() else None
-
-
-def exact_matches(hits, title):
-    wanted = title.casefold()
-
-    return [hit for hit in hits if hit.get("title", "").casefold() == wanted]
-
-
-def has_rights(hit):
-    return hit.get("hasRights", False)
+    return list(dict.fromkeys(
+        hit_id(hit)
+        for hit in hits
+        if hit.get("title", "").strip().casefold() in wanted
+    ))
 
 
-class Resolver:
-    def __init__(self, tmdb, psapi, skyhook, known, cache):
-        self.tmdb = tmdb
-        self.psapi = psapi
-        self.skyhook = skyhook
-        self.known = known
-        self.cache = cache
-
-    def resolve(self, tvdb_id):
-        """The NRK series behind a tvdbid, or raise Unresolved."""
-        return self.cache.get(
-            f"series:{tvdb_id}",
-            lambda: self._resolve(tvdb_id),
-        )
-
-    def _resolve(self, tvdb_id):
-        series = self.tmdb.find_by_tvdb_id(tvdb_id)
-
-        if series is None:
-            raise Unresolved(f"tvdbid {tvdb_id} unknown to TMDB")
-
-        title = original_title(series)
-        hits = [hit for hit in self.psapi.search(title) if has_rights(hit)]
-        candidates = exact_matches(hits, title)
-
-        if not candidates:
-            raise Unresolved(f"no NRK series titled exactly {title!r}")
-
-        slug = self._most_confident(candidates, first_air_year(series))
-
-        return ResolvedSeries(
-            tvdb_id=tvdb_id,
-            slug=slug,
-            title=self._release_title(tvdb_id, title),
-        )
-
-    def _release_title(self, tvdb_id, original):
-        """Sonarr's title. When Skyhook cannot say, the one remembered
-        from an earlier search, and failing that the original."""
-        try:
-            title = self.skyhook.title(tvdb_id)
-        except FetchError as error:
-            log.warning("tvdbid %s: no title from Skyhook: %s", tvdb_id, error)
-            title = None
-
-        return title or self.known.title(tvdb_id) or original
-
-    def _most_confident(self, candidates, expected_year):
-        """One exact title match is taken as read. Several are split
-        on production year, because a common-word title can name more
-        than one NRK series."""
-        if len(candidates) == 1:
-            return _slug(candidates[0])
-
-        if expected_year is None:
-            raise Unresolved(
-                f"{len(candidates)} NRK series share the title and TMDB "
-                "gives no first-air year to split them on"
-            )
-
-        for candidate in candidates:
-            if self._production_year(_slug(candidate)) == expected_year:
-                return _slug(candidate)
-
-        raise Unresolved(
-            f"{len(candidates)} NRK series matched, none from "
-            f"{expected_year}"
-        )
-
-    def _production_year(self, slug):
-        """psapi search hits carry no year; the episodes do."""
-        seasons = self.psapi.seasons(slug)
-
-        if not seasons:
-            return None
-
-        episodes = self.psapi.episodes(slug, seasons[0]["id"])
-
-        return episodes[0].get("productionYear") if episodes else None
-
-
-def _slug(hit):
+def hit_id(hit):
     """psapi returns "serie/lis"; the catalogue wants "lis"."""
     return hit.get("url", "").split("/")[-1] or hit.get("id", "")
+
+
+def pick_series(slugs, year, production_year):
+    """One match is taken as read. Several are split on production
+    year, or left alone when that does not single one out."""
+    if len(slugs) == 1:
+        return slugs[0]
+
+    matching = [
+        slug
+        for slug in slugs
+        if year is not None and production_year(slug) == year
+    ]
+
+    return matching[0] if len(matching) == 1 else None
+
+
+def pick_movie(programs, runtime, year):
+    """The programme that is the film, or None. programs maps prfId to
+    psapi's details; runtime is TMDB's, in minutes.
+
+    Length is checked even for a lone match: NRK's six-minute Nordlys
+    is not the film of that name."""
+    timed = {
+        prf_id: _minutes(program)
+        for prf_id, program in programs.items()
+        if _minutes(program)
+    }
+
+    if not runtime or not timed:
+        return _lone_by_year(programs, year)
+
+    errors = {
+        prf_id: _length_error(minutes, runtime)
+        for prf_id, minutes in timed.items()
+        if _fits(minutes, runtime)
+    }
+
+    if not errors:
+        return None
+
+    best = min(errors.values())
+    close = [
+        prf_id for prf_id, error in errors.items()
+        if error - best <= TOO_CLOSE
+    ]
+
+    return close[0] if len(close) == 1 else _closest_year(close, programs, year)
+
+
+def _minutes(program):
+    return ((program.get("duration") or {}).get("seconds") or 0) / 60
+
+
+def _fits(minutes, runtime):
+    if abs(minutes - runtime) <= SLACK_MINUTES:
+        return True
+
+    return SHORTEST <= minutes / runtime <= LONGEST
+
+
+def _length_error(minutes, runtime):
+    """How far off the length is, taking a sped-up copy as exact."""
+    ratio = minutes / runtime
+
+    return min(abs(ratio - 1), abs(ratio * PAL_SPEEDUP - 1))
+
+
+def _years_off(program, year):
+    produced = program.get("productionYear")
+
+    if produced is None or year is None:
+        return None
+
+    return abs(produced - year)
+
+
+def _lone_by_year(programs, year):
+    if len(programs) != 1:
+        return None
+
+    [(prf_id, program)] = programs.items()
+    off = _years_off(program, year)
+
+    return prf_id if off is not None and off <= YEARS_APART else None
+
+
+def _closest_year(prf_ids, programs, year):
+    off = {prf_id: _years_off(programs[prf_id], year) for prf_id in prf_ids}
+    known = [years for years in off.values() if years is not None]
+
+    if not known:
+        return None
+
+    closest = [prf_id for prf_id in prf_ids if off[prf_id] == min(known)]
+
+    return closest[0] if len(closest) == 1 else None

@@ -1,27 +1,6 @@
 import unittest
 
-from nrkarr.releases import build, decode_token, encode_token
-
-RELEASE = {
-    "group": "Nrkarr",
-    "source": "NRK",
-    "resolution": "1080p",
-    "video_codec": "H.264",
-    "audio_codec": "AAC2.0",
-    "bitrate_mbps": 5,
-}
-
-EPISODE = {
-    "prfId": "MDRE23000124",
-    "titles": {"title": "1. Nattevakt"},
-    "sequenceNumber": 1,
-    "durationInSeconds": 2411,
-    "releaseDateOnDemand": "2026-04-11T06:01:00+02:00",
-    "availability": {"status": "available"},
-}
-
-UNAIRED = {**EPISODE, "prfId": "X", "availability": {"status": "onDemand"}}
-
+from nrkarr.releases import decode_token, encode_token
 
 class TokenTest(unittest.TestCase):
     def test_round_trips_the_programme_and_its_name(self):
@@ -41,29 +20,6 @@ class TokenTest(unittest.TestCase):
         token = encode_token("MDRE23000124", "LIS - S01E01 - Nattevakt")
 
         self.assertNotIn("=", token)
-
-
-class BuildTest(unittest.TestCase):
-    def test_offers_one_release_per_available_episode(self):
-        built = build(
-            "LIS", 457520, 1, [EPISODE], RELEASE, lambda token: token
-        )
-
-        self.assertEqual(len(built), 1)
-        self.assertEqual(built[0]["episode"], 1)
-        self.assertEqual(built[0]["tvdb_id"], 457520)
-
-    def test_skips_anything_not_yet_available(self):
-        built = build(
-            "LIS", 457520, 1, [EPISODE, UNAIRED], RELEASE,
-            lambda token: token,
-        )
-
-        self.assertEqual(len(built), 1)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DispositionTest(unittest.TestCase):

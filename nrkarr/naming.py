@@ -56,6 +56,22 @@ def release_name(series_title, season, episode, episode_title, release):
         + f"-{release['group']}"
 
 
+def movie_release_name(title, year, release):
+    """Radarr parses this back into title and year."""
+    parts = [
+        dotted(title),
+        str(year),
+        release["resolution"],
+        release["source"],
+        "WEB-DL",
+        release["audio_codec"],
+        dotted(release["video_codec"]),
+    ]
+
+    return ".".join(part for part in parts if part) \
+        + f"-{release['group']}"
+
+
 def estimated_size(duration_in_seconds, bitrate_mbps):
     """Sonarr acts on the advertised size, so it has to be a number.
     Derived from duration against a configured bitrate."""

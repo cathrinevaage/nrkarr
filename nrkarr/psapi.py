@@ -1,6 +1,11 @@
 """Client for NRK's public programme API. No key, no auth."""
 
+from datetime import datetime
+
 from .http import FetchError, get_json
+
+# psapi ignores the category here: any gives everything on NRK TV.
+INDEX_PATH = "/medium/tv/categories/film/indexelements"
 
 
 class Psapi:
@@ -15,18 +20,51 @@ class Psapi:
             timeout=self.timeout,
         )
 
+    def index(self):
+        """Every series and standalone programme on NRK TV now, as
+        {id, title, type}. An empty answer is a failure, not an NRK
+        with nothing on it."""
+        entries = self._get(INDEX_PATH)
+
+        if not isinstance(entries, list) or not entries:
+            raise FetchError(f"{INDEX_PATH} returned no index")
+
+        return entries
+
     def search(self, query):
         """Series hits for a free-text query, best match first."""
+        return self._hits(query, "serie")
+
+    def programs(self, query):
+        """Standalone programme hits - films, single documentaries -
+        for a free-text query, best match first."""
+        return self._hits(query, "program")
+
+    def _hits(self, query, kind):
         payload = self._get("/search", {"q": query})
 
         return [
             hit["hit"]
             for hit in payload.get("hits", [])
-            if hit.get("type") == "serie"
+            if hit.get("type") == kind
         ]
 
+    def program(self, prf_id):
+        """A standalone programme's production year, duration and rights
+        window, or None when psapi does not know the id."""
+        try:
+            payload = self._get(f"/tv/catalog/programs/{prf_id}")
+        except FetchError as error:
+            if error.status in (400, 404):
+                return None
+
+            raise
+
+        return payload.get("moreInformation", {})
+
     def seasons(self, slug):
-        """Playable numbered seasons. Extra material is type 'fixed'."""
+        """Numbered seasons that are out or announced. Extra material
+        is type 'fixed'."""
         payload = self._get(f"/tv/catalog/series/{slug}")
         sections = payload.get("navigation", {}).get("sections", [])
 
@@ -34,7 +72,8 @@ class Psapi:
             section
             for section in sections
             if section.get("type") == "season"
-            and section.get("status") == "playable"
+            and section.get("status") in ("playable", "upcoming")
+            and section["id"].isdigit()
         ]
 
     def manifest(self, prf_id):
@@ -43,7 +82,7 @@ class Psapi:
         try:
             return self._get(f"/playback/manifest/program/{prf_id}")
         except FetchError as error:
-            if "returned 40" in str(error):
+            if error.status is not None and 400 <= error.status < 410:
                 return None
 
             raise
@@ -81,3 +120,44 @@ def is_available(episode):
     status = episode.get("availability", {}).get("status")
 
     return status == "available"
+
+
+def is_coming(episode):
+    return episode.get("availability", {}).get("status") == "coming"
+
+
+def rights_start(item):
+    """When NRK makes it available. releaseDateOnDemand is no use for
+    this: a rerun keeps the date of its first release."""
+    return _rights_date(item, "from")
+
+
+def rights_end(item):
+    return _rights_date(item, "to")
+
+
+def _rights_date(item, edge):
+    date = ((item.get("usageRights") or {}).get(edge) or {}).get("date")
+
+    return datetime.fromisoformat(date) if date else None
+
+
+def has_ended(item, now):
+    """Gone from NRK, or pulled from it."""
+    end = rights_end(item)
+
+    if (item.get("usageRights") or {}).get("offline"):
+        return True
+
+    return end is not None and end <= now
+
+
+def is_on_demand(program, now):
+    """A programme carries a rights window rather than a status; it is
+    offered only while now falls inside it."""
+    start = rights_start(program)
+
+    if start is None or start > now:
+        return False
+
+    return not has_ended(program, now)

@@ -1,5 +1,6 @@
 import logging
 import os
+import threading
 
 from waitress import serve
 
@@ -14,6 +15,12 @@ def main():
     )
     config = load(os.environ.get("NRKARR_CONFIG", "config.yml"))
     app = create_app(config)
+    threading.Thread(
+        target=app.extensions["library"].run,
+        args=(threading.Event(),),
+        name="checks",
+        daemon=True,
+    ).start()
 
     serve(
         app,

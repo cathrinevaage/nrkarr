@@ -1,189 +1,80 @@
 import unittest
 
-from nrkarr.cache import TtlCache
-from nrkarr.http import FetchError
-from nrkarr.resolve import Resolver, Unresolved
+from nrkarr.resolve import exact_matches, pick_movie, pick_series
 
 
-class FakeTmdb:
-    def __init__(self, series):
-        self.series = series
-
-    def find_by_tvdb_id(self, tvdb_id):
-        return self.series
-
-
-class FakePsapi:
-    def __init__(self, hits, years=None):
-        self.hits = hits
-        self.years = years or {}
-
-    def search(self, query):
-        return self.hits
-
-    def seasons(self, slug):
-        return [{"id": "1"}]
-
-    def episodes(self, slug, season_id):
-        return [{"productionYear": self.years.get(slug)}]
+def programme(minutes=None, year=None):
+    return {
+        "duration": {"seconds": minutes * 60} if minutes else None,
+        "productionYear": year,
+    }
 
 
-class FakeSkyhook:
-    def __init__(self, title):
-        self.value = title
+class ExactMatchesTest(unittest.TestCase):
+    def test_never_takes_a_fuzzy_hit(self):
+        hits = [{"id": "bad", "title": "Bad"}]
 
-    def title(self, tvdb_id):
-        if self.value is None:
-            raise FetchError("timed out")
+        self.assertEqual(exact_matches(hits, ["Breaking Bad"]), [])
 
-        return self.value
+    def test_ignores_case_and_lists_a_programme_once(self):
+        hits = [{"url": "serie/lis", "title": "LIS"}] * 2
 
-
-class FakeKnown:
-    def __init__(self, title=None):
-        self.value = title
-
-    def title(self, tvdb_id):
-        return self.value
+        self.assertEqual(exact_matches(hits, ["Lis", "lis"]), ["lis"])
 
 
-NORWEGIAN = {
-    "original_name": "LIS",
-    "original_language": "no",
-    "first_air_date": "2026-04-11",
-}
+class PickSeriesTest(unittest.TestCase):
+    YEARS = {"hjem-1990": 1990, "hjem-2026": 2026, "hjem-2": 2026}
+
+    def pick(self, slugs, year):
+        return pick_series(slugs, year, self.YEARS.get)
+
+    def test_a_lone_match_needs_no_year(self):
+        self.assertEqual(self.pick(["hjem-1990"], None), "hjem-1990")
+
+    def test_several_are_split_on_year(self):
+        self.assertEqual(self.pick(["hjem-1990", "hjem-2026"], 2026), "hjem-2026")
+
+    def test_nothing_when_the_year_does_not_single_one_out(self):
+        self.assertIsNone(self.pick(["hjem-1990", "hjem-2026"], None))
+        self.assertIsNone(self.pick(["hjem-1990", "hjem-2026"], 2001))
+        self.assertIsNone(self.pick(["hjem-2026", "hjem-2"], 2026))
 
 
-def resolver(tmdb, psapi, skyhook=None, known=None):
-    return Resolver(
-        tmdb,
-        psapi,
-        skyhook or FakeSkyhook("Still Breathing"),
-        known or FakeKnown(),
-        TtlCache(60),
-    )
+class PickMovieTest(unittest.TestCase):
+    def test_takes_med_grimm_og_gru_whatever_year_nrk_says(self):
+        """TMDB: 88 minutes, 1977. NRK: 81.9 minutes, 1981."""
+        self.assertEqual(pick_movie({"A": programme(81.9, 1981)}, 88, 1977), "A")
 
+    def test_refuses_a_lone_programme_of_another_length(self):
+        self.assertIsNone(pick_movie({"A": programme(6, 2025)}, 107, 2025))
 
-class ResolverTest(unittest.TestCase):
-    def test_takes_a_single_exact_match(self):
-        subject = resolver(
-            FakeTmdb(NORWEGIAN),
-            FakePsapi([
-                {"title": "LIS", "url": "serie/lis", "hasRights": True},
-            ]),
-        )
+    def test_takes_the_closest_length(self):
+        programs = {"A": programme(91), "B": programme(101), "C": programme(30)}
 
-        self.assertEqual(subject.resolve(457520).slug, "lis")
+        self.assertEqual(pick_movie(programs, 102, 2000), "B")
 
-    def test_never_falls_back_to_a_fuzzy_hit(self):
-        """psapi search is fuzzy; a single inexact hit for a title NRK
-        does not carry must not become a release."""
-        subject = resolver(
-            FakeTmdb({**NORWEGIAN, "original_name": "Breaking Bad"}),
-            FakePsapi([
-                {"title": "Bad", "url": "serie/bad", "hasRights": True},
-            ]),
-        )
+    def test_counts_a_sped_up_copy_as_exact(self):
+        """100 minutes at 24 fps is 96 at 25."""
+        programs = {"A": programme(96), "B": programme(106)}
 
-        with self.assertRaises(Unresolved):
-            subject.resolve(81189)
+        self.assertEqual(pick_movie(programs, 100, 2000), "A")
 
-    def test_title_match_ignores_case(self):
-        subject = resolver(
-            FakeTmdb({**NORWEGIAN, "original_name": "Lis"}),
-            FakePsapi([
-                {"title": "LIS", "url": "serie/lis", "hasRights": True},
-            ]),
-        )
+    def test_allows_a_short_film_two_minutes(self):
+        self.assertEqual(pick_movie({"A": programme(8.5)}, 7, 2000), "A")
 
-        self.assertEqual(subject.resolve(457520).slug, "lis")
+    def test_splits_the_same_length_on_year(self):
+        programs = {"A": programme(100, 1990), "B": programme(101, 2004)}
 
-    def test_ignores_hits_nrk_has_no_rights_to(self):
-        subject = resolver(
-            FakeTmdb(NORWEGIAN),
-            FakePsapi([
-                {"title": "LIS", "url": "serie/lis", "hasRights": False},
-            ]),
-        )
+        self.assertEqual(pick_movie(programs, 100, 2005), "B")
 
-        with self.assertRaises(Unresolved):
-            subject.resolve(457520)
+    def test_nothing_when_neither_length_nor_year_tells(self):
+        programs = {"A": programme(100, 2004), "B": programme(101, 2004)}
 
-    def test_breaks_a_common_word_tie_on_production_year(self):
-        subject = resolver(
-            FakeTmdb({**NORWEGIAN, "original_name": "Hjem"}),
-            FakePsapi(
-                [
-                    {"title": "Hjem", "url": "serie/hjem-1990",
-                     "hasRights": True},
-                    {"title": "Hjem", "url": "serie/hjem-2026",
-                     "hasRights": True},
-                ],
-                years={"hjem-1990": 1990, "hjem-2026": 2026},
-            ),
-        )
+        self.assertIsNone(pick_movie(programs, 100, 2005))
 
-        self.assertEqual(subject.resolve(457520).slug, "hjem-2026")
-
-    def test_refuses_a_tie_when_tmdb_has_no_first_air_date(self):
-        """TMDB entries can carry an empty first_air_date; with nothing
-        to split a tie on, return nothing rather than the first hit."""
-        subject = resolver(
-            FakeTmdb({**NORWEGIAN, "original_name": "Hjem", "first_air_date": ""}),
-            FakePsapi([
-                {"title": "Hjem", "url": "serie/a", "hasRights": True},
-                {"title": "Hjem", "url": "serie/b", "hasRights": True},
-            ]),
-        )
-
-        with self.assertRaises(Unresolved):
-            subject.resolve(457520)
-
-    def test_refuses_when_no_candidate_matches_the_year(self):
-        subject = resolver(
-            FakeTmdb({**NORWEGIAN, "original_name": "Hjem"}),
-            FakePsapi(
-                [
-                    {"title": "Hjem", "url": "serie/a", "hasRights": True},
-                    {"title": "Hjem", "url": "serie/b", "hasRights": True},
-                ],
-                years={"a": 1990, "b": 1991},
-            ),
-        )
-
-        with self.assertRaises(Unresolved):
-            subject.resolve(457520)
-
-
-class ReleaseTitleTest(unittest.TestCase):
-    """Sonarr refuses to import a name it cannot match to the series."""
-
-    def resolved_title(self, skyhook, known=None):
-        return resolver(
-            FakeTmdb(NORWEGIAN),
-            FakePsapi([
-                {"title": "LIS", "url": "serie/lis", "hasRights": True},
-            ]),
-            skyhook,
-            known,
-        ).resolve(457520).title
-
-    def test_is_the_title_sonarr_knows(self):
-        self.assertEqual(
-            self.resolved_title(FakeSkyhook("Still Breathing")),
-            "Still Breathing",
-        )
-
-    def test_survives_a_skyhook_outage_once_remembered(self):
-        self.assertEqual(
-            self.resolved_title(
-                FakeSkyhook(None), FakeKnown("Still Breathing")
-            ),
-            "Still Breathing",
-        )
-
-    def test_is_the_original_when_nothing_else_is_known(self):
-        self.assertEqual(self.resolved_title(FakeSkyhook(None)), "LIS")
+    def test_without_a_runtime_a_lone_programme_needs_a_close_year(self):
+        self.assertEqual(pick_movie({"A": programme(90, 2003)}, None, 2000), "A")
+        self.assertIsNone(pick_movie({"A": programme(90, 2004)}, None, 2000))
 
 
 if __name__ == "__main__":

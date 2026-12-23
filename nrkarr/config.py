@@ -50,6 +50,12 @@ DEFAULTS = {
     "cache": {
         "ttl": 300,
     },
+    "schedule": {
+        "index_minutes": 60,
+        "series_hours": 24,
+        "titles_days": 7,
+        "grabbed_days": 30,
+    },
 }
 
 

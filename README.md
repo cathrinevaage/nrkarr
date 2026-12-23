@@ -1,9 +1,9 @@
 # nrkarr
 
-A Newznab indexer for [NRK TV](https://tv.nrk.no). Sonarr searches it
-like any usenet indexer; what it hands back are releases whose
-"NZB" carries a download spec for [ytdlparr](https://github.com/cathrinevaage/ytdlparr),
-which fetches the episode with yt-dlp.
+A Newznab indexer for [NRK TV](https://tv.nrk.no). Sonarr and Radarr
+search it like any usenet indexer; what it hands back are releases
+whose "NZB" carries a download spec for [ytdlparr](https://github.com/cathrinevaage/ytdlparr),
+which fetches the episode or film with yt-dlp.
 
 nrkarr knows nothing about downloading. ytdlparr knows nothing about NRK.
 
@@ -30,20 +30,82 @@ public metadata service Sonarr itself uses; it needs no key. If Skyhook
 does not answer within 3 seconds, nrkarr uses the title remembered from
 an earlier search, and failing that NRK's.
 
-Only NRK series whose title matches `original_name` exactly (ignoring
-case) count. psapi's search is fuzzy, and a fuzzy hit for a series NRK
-does not carry must never become a release. When several NRK series
-share the exact title, the one whose production year matches TMDB's
-first-air year wins; if none does, the search returns nothing rather
-than guessing.
+Only NRK series whose title is exactly the original title, a Norwegian
+alternative title or a Norwegian translation (ignoring case) count.
+psapi's search is fuzzy, and a fuzzy hit for a series NRK does not
+carry must never become a release. When several NRK series share the
+title, the one whose production year matches TMDB's first-air year
+wins; if that does not single one out, the search returns nothing
+rather than guessing.
+
+### Films
+
+```
+Radarr   movie?tmdbid=38323   (or imdbid=0076340)
+nrkarr   tmdbid  -> TMDB /movie        -> "Мама", NO alt title "Med Grimm og gru",
+                                          no translation "Med Grimm Og Gru"; "Mama", 1977
+         each    -> psapi /search      -> program/FBUA61001682 "Med Grimm og Gru"
+         -> Mama.1977.1080p.NRK.WEB-DL.DD5.1.H.264-Nrkarr   (attrs tmdbid, imdb)
+```
+
+NRK lists a foreign film under its Norwegian title, so a film matches
+an NRK programme (psapi type `program`, not `serie`) whose title is
+exactly its original title, a Norwegian alternative title or a
+Norwegian translation, all from TMDB. The English title is left out:
+a common English word would match programmes that are not the film.
+
+An exact title is not enough: NRK's *Nordlys* is six minutes long, the
+film of that name is not. So the length decides, even for a lone match:
+
+- NRK's length must be 0.87-1.10 of TMDB's runtime, or within 2
+  minutes of it.
+- The closest wins. A copy sped up from 24 to 25 fps counts as exact.
+- Within 3 percentage points of each other, the closest production year
+  wins. Still a tie: nothing.
+- With no runtime on TMDB, a lone match is taken if NRK's production
+  year is within 3 of the release year.
+
+NRK's year alone is not trusted (1981 against 1977 here).
+
+The release is named with TMDB's title and release year, which is what
+Radarr knows the film by, and carries `tmdbid` and `imdb` attrs. A
+film without a TMDB release year is refused, since Radarr cannot match
+a name with none. It is offered only inside NRK's rights window.
 
 ## RSS
 
-Sonarr's RSS sync calls `tvsearch` with no `tvdbid`. There is no
-mapping file: every series nrkarr successfully resolves is remembered
-in `state`, and a bare search enumerates those, newest first, capped
-at 100. A series becomes visible to RSS the first time Sonarr searches
-for it.
+Sonarr and Radarr search once, when something is added, and rely on RSS
+after that. Those polls carry no id, so nrkarr remembers what it has been
+asked for, in `server.state`, and keeps looking. A poll is answered
+from that file, newest first, capped at 100, without asking anyone.
+
+Every search is stored before anything is looked up, so a failure at
+NRK or TMDB only delays it. From then on a query is:
+
+- **waiting** - not on NRK. Every hour nrkarr fetches NRK's index of
+  everything on NRK TV, one request, and looks for all waiting titles in
+  it. A title starting with a letter the index leaves out (Á, Š) is
+  searched for once a day instead. There is no age limit, and a waiting
+  title costs nothing at NRK.
+- **found** - in the feed while NRK has it. A series is checked once a
+  day. Episodes NRK has announced come with the minute they are due, and
+  the series is checked then too, and every hour if one is late. A film
+  that leaves NRK goes back to waiting.
+- **grabbed** - a film whose NZB was fetched. It is no longer checked,
+  stays in the feed for 30 days in case the download is lost, and is then
+  forgotten. Searching for it again starts it over.
+
+Titles are read again from TMDB and Skyhook once a week, so a Norwegian
+title added there later is picked up. Something removed from Sonarr or
+Radarr stays on the list, which is harmless: the apps ignore feed items
+they do not want.
+
+Not covered: something added *without* a search is never asked for, so
+nrkarr does not know of it. Search for it once.
+
+A bare `t=movie` gets only films, a bare `t=tvsearch` only series; a
+bare `t=search` goes by its `cat` (2xxx films, 5xxx series, none
+both). `/health` counts the queries by state.
 
 ## Setup
 
@@ -56,12 +118,13 @@ key or the v4 read access token). Everything else has defaults.
 
 | key | what |
 |---|---|
-| `server.api_key` | what Sonarr sends as `apikey` |
+| `server.api_key` | what Sonarr and Radarr send as `apikey` |
 | `server.url_base` | prefix when behind a reverse proxy |
-| `server.state` | the remembered-series file; keep it on the volume |
+| `server.state` | what has been asked for; keep it on the volume. A file from before films were supported is taken over, and kept as `.bak` |
 | `spec.*` | what the job spec asks for - see [What gets downloaded](#what-gets-downloaded) |
 | `release.*` | release-name parts and the bitrate used for the size estimate; `surround_audio_codec` is used when the first audio entry asks for six channels |
-| `cache.ttl` | seconds to cache psapi responses |
+| `cache.ttl` | seconds before a new search checks the same series at NRK again |
+| `schedule.*` | how often to check - see [RSS](#rss): `index_minutes` (60), `series_hours` (24), `titles_days` (7); and `grabbed_days` (30), how long a grabbed film stays listed |
 
 Sonarr acts on the advertised size, so `release.bitrate_mbps` should
 be roughly right for the format in `spec.format`. NRK's 1080p streams
@@ -107,21 +170,21 @@ as your media user, and the `/config` directory must be writable by
 that uid. With the two keys in the environment no config file is
 needed.
 
-## Adding it to Sonarr
+## Adding it to Sonarr and Radarr
 
-Two routes. Either way, one setting in Sonarr is mandatory and is
+Two routes. Either way, one setting in each app is mandatory and is
 covered after both.
 
 ### Directly
 
-Settings → Indexers → Add → Newznab:
+In each app, Settings → Indexers → Add → Newznab:
 
 | field | value |
 |---|---|
 | URL | `http://nrkarr:9121` |
 | API Path | `/api` |
 | API Key | `NRKARR_API_KEY` |
-| Categories | 5000 |
+| Categories | 5000 in Sonarr, 2000 in Radarr |
 | Download Client | **ytdlparr** |
 
 ### Through Prowlarr
@@ -137,31 +200,35 @@ Indexers → Add → **Generic Newznab**:
 | Download Client | ytdlparr - governs grabs made from Prowlarr's own UI only |
 
 **Check the Sync Profile.** The form pre-selects one, and if that is
-an interactive-only profile the indexer syncs into Sonarr with RSS and
-Automatic Search off: manual searches work, monitoring does nothing,
-and nothing tells you why. What Sonarr ended up with:
+an interactive-only profile the indexer syncs into Sonarr and Radarr
+with RSS and Automatic Search off: manual searches work, monitoring
+does nothing, and nothing tells you why. What Sonarr ended up with:
 
 ```sh
 curl -s -H "X-Api-Key: $SONARR_API_KEY" http://sonarr:8989/api/v3/indexer \
   | jq -c '.[] | select(.name | test("nrkarr")) | {enableRss, enableAutomaticSearch, enableInteractiveSearch, downloadClientId}'
 ```
 
-All three should be `true`. Prowlarr forwards `tvdbid` to nrkarr, and
+All three should be `true`; the same call against Radarr
+(`http://radarr:7878`, `$RADARR_API_KEY`) checks that side. Prowlarr
+forwards `tvdbid`, `tmdbid` and `imdbid` to nrkarr, and
 it preserves the Download Client pin (below) on every sync. Its own
-search box sends free text with no `tvdbid`, so searching nrkarr from
-Prowlarr returns nothing - search from Sonarr. Prowlarr's test search
-reports "no results" until Sonarr's first search has populated the
+search box sends free text with no id, so searching nrkarr from
+Prowlarr returns nothing - search from Sonarr or Radarr. Prowlarr's
+test search reports "no results" until the first search has populated the
 [RSS](#rss) store; that is a warning, not a failure.
 
-nrkarr advertises only TV categories, so Prowlarr syncs it to Sonarr
-and skips Radarr on its own.
+nrkarr advertises TV (5000) and Movies (2000) categories, so Prowlarr
+syncs it to both Sonarr and Radarr.
 
 ### The Download Client pin
 
-In Sonarr, on the nrkarr indexer entry - the one added directly or the
-one Prowlarr synced - set **Download Client** to ytdlparr. What nrkarr
+In Sonarr and in Radarr, on the nrkarr indexer entry - the one added
+directly or the one Prowlarr synced - set **Download Client** to
+ytdlparr. Radarr needs ytdlparr added as a download client first, with
+a category of its own (e.g. `movies`); see ytdlparr's README. What nrkarr
 serves as an "NZB" is a job spec only ytdlparr understands; left on
-"Any", Sonarr hands the grab to whichever usenet client it picks, and
+"Any", the app hands the grab to whichever usenet client it picks, and
 a real SABnzbd fails it with no articles to fetch. The reverse -
 keeping real NZBs out of ytdlparr - needs no per-indexer work: give
 your real usenet client a higher Client Priority than ytdlparr. See
@@ -170,13 +237,14 @@ your real usenet client a higher Client Priority than ytdlparr. See
 ### Custom format and score
 
 Releases carry the group `Nrkarr`. A custom format matching it, scored
-in every quality profile, is what makes Sonarr grab them - and the
-score must clear each profile's *minimum custom format score*, or the
-release is rejected as below minimum however good it is. Nothing else
-in the release name earns points.
+in every quality profile of Sonarr and of Radarr, is what makes them
+grab them - and the score must clear each profile's *minimum custom
+format score*, or the release is rejected as below minimum however
+good it is. Nothing else in the release name earns points.
 
 Create the format and score it 1000 in every profile, from anywhere
-that can reach Sonarr:
+that can reach Sonarr; for Radarr, run it again with
+`S=http://radarr:7878/api/v3` and `$RADARR_API_KEY`:
 
 ```sh
 S=http://sonarr:8989/api/v3; K="X-Api-Key: $SONARR_API_KEY"
@@ -192,27 +260,30 @@ for id in $(curl -s -H "$K" $S/qualityprofile | jq '.[].id'); do
 done
 ```
 
-Sonarr adds a new format to every profile at score 0, which is why
+Both apps add a new format to every profile at score 0, which is why
 the loop finds it everywhere. If recyclarr manages your profiles with
 `reset_unmatched_scores` on, declare the score there instead, or it
 is zeroed on the next sync.
 
 ### Checking it
 
-Resolve a series by hand, from inside the container - `127.0.0.1`,
+Resolve a series or a film by hand, from inside the container - `127.0.0.1`,
 not `localhost`, which resolves to IPv6 first on IPv6-enabled compose
 networks while the app listens on IPv4:
 
 ```sh
 docker compose exec nrkarr sh -c 'wget -qO- "http://127.0.0.1:9121/api?t=tvsearch&tvdbid=457520&season=1&ep=1&apikey=$NRKARR_SERVER_API_KEY"'
+docker compose exec nrkarr sh -c 'wget -qO- "http://127.0.0.1:9121/api?t=movie&tmdbid=38323&apikey=$NRKARR_SERVER_API_KEY"'
 ```
 
 One `<item>` back means the whole chain - TMDB, NRK, release naming -
 works. The log says how each search resolved:
 
 ```
-INFO nrkarr.app: tvdbid 457520 -> lis (Still Breathing)
-INFO nrkarr.app: tvdbid 81189: no NRK series titled exactly 'Breaking Bad'
+INFO nrkarr.library: series:457520 -> lis (Still Breathing)
+INFO nrkarr.library: series:81189: nothing on NRK titled exactly ['Breaking Bad']
+INFO nrkarr.library: movie:38323 -> FBUA61001682 (Mama)
+INFO nrkarr.library: movie:603: nothing on NRK titled exactly ['The Matrix']
 ```
 
 NRK is geo-blocked to Norway. nrkarr's own lookups work from anywhere;

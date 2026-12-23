@@ -46,3 +46,7 @@ def spec_name(series_title, season, episode, episode_title):
     return (
         f"{series_title} - S{season:02d}E{episode:02d} - {episode_title}"
     )
+
+
+def movie_spec_name(title, year):
+    return f"{title} ({year})"

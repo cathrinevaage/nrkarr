@@ -3,7 +3,7 @@ server:
   port: 9121
   api_key: changeme
   url_base: ""            # when behind a reverse proxy, e.g. "/nrkarr"
-  state: /config/known-series.json   # series Sonarr has had resolved, for RSS
+  state: /config/known-series.json   # what Sonarr and Radarr have asked for
 
 # Resolves a tvdbid to the series' original (Norwegian) title, which is
 # what NRK knows it as. TVDB and Sonarr hold the English title.
@@ -46,4 +46,10 @@ release:
   bitrate_mbps: 5
 
 cache:
-  ttl: 300                # seconds; psapi is fast, this just spares it
+  ttl: 300                # seconds before a search checks the same series again
+
+schedule:
+  index_minutes: 60       # look for everything waiting in NRK's index
+  series_hours: 24        # check a found series; announced episodes when due
+  titles_days: 7          # read titles again from TMDB and Skyhook
+  grabbed_days: 30        # how long a grabbed film stays in the feed
